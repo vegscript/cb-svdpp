@@ -65,3 +65,34 @@ done
 The driver stops on any zero-weight discrepancy. The learned assignment
 is computed once per seed and reused. These runs cannot support timing
 comparisons between methods.
+
+## MovieLens 100K observations
+
+Revision `9de5f30`, U300 CPU 1, three seeds, 21 fits. Each of the
+three zero-weight assignments produced identical individual state
+hashes at every one of the 18 checkpoints within each seed. The zero
+curves and raw prediction hashes also agreed. The seed-1 learned
+curve reproduced all 18 earlier validation RMSEs. The [full
+curves](../cluster-control-100k.csv) give all nine permutations.
+
+| Seed | Learned | Permuted mean | Zero | Learned − permuted | Learned − zero |
+|---|---:|---:|---:|---:|---:|
+| 1 | 0.910055 | 0.910638 | 0.918714 | −0.000583 | −0.008659 |
+| 3 | 0.909264 | 0.910294 | 0.917194 | −0.001030 | −0.007930 |
+| 7 | 0.910700 | 0.911220 | 0.918362 | −0.000521 | −0.007662 |
+| Mean | 0.910006 | 0.910717 | 0.918090 | −0.000711 | −0.008084 |
+| Seed SD | 0.000719 | 0.000468 | 0.000796 | 0.000278 | 0.000516 |
+
+At the prespecified endpoint, learned clusters beat all nine individual
+permutations. The mean advantage over shuffled assignments was smaller
+than 0.001 RMSE. Most of the observed gap to zero remained even with
+shuffled labels. Assigning the whole gap to the information in the
+learned labels would therefore be misleading.
+
+The complete curves show why the endpoint matters. Mean zero-weight
+RMSE was lower than learned RMSE at epochs 1–12, then higher at epochs
+13–18. At epoch 12 the two means were 0.909546 and 0.910583 respectively.
+By epoch 18 the zero-weight mean had deteriorated by 0.008544. The
+crossover is a descriptive observation after inspecting the curves.
+No stopping rule was selected. A tuned comparison must still choose
+each method's step separately and evaluate it on independent runs.
