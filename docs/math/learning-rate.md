@@ -22,3 +22,19 @@ multiplication. Require float64 absolute and relative tolerances of
 run to reproduce the uninterrupted run exactly and reject a checkpoint
 from another schedule. Verify the default against the previous 100K
 grouped SVD++ and CB-SVD++ prediction hashes and full validation curves.
+
+## Verification
+
+At `c1c8c65` the five-epoch gradient comparisons and both interrupted
+replays passed for δ = 0.85. With δ = 1, rerunning the grouped 100K
+profiles at split 1103 and seed 1 reproduced every validation point
+from `74d7d4c` and both final prediction hashes. The input and ordered
+training and validation row hashes also matched.
+
+| Model | Epochs | Final validation RMSE | Prediction SHA-256 |
+|---|---:|---:|---|
+| SVD++ | 14 | 0.9104669931719902 | `243525167c6a44182638bdce19527583033066526f482b25f6c180ac2dea29c7` |
+| CB-SVD++ | 18 | 0.9100550077142973 | `46c6e0573467bc693a2a96008a612bb15a26d9c7dd1b4a42ea1131887a22afac` |
+
+This checks compatibility across the grouping, context and schedule
+changes. It does not estimate the effect of decay on accuracy.
