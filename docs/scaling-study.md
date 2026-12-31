@@ -343,3 +343,22 @@ reported. Before launching refinement, record a new ordered list and
 the leftover allowance. Re-evaluate the selected steps with common
 seeds 3 and 7. Do not select different steps on those seeds. Retain
 full validation traces for diagnostic comparisons. No test access.
+
+### Checking a finalist's stopping step
+
+For a fixed candidate let t be the first minimum of (validation RMSE,
+cumulative CPU time, step) on seed 1. Hold t fixed for seeds 3 and 7.
+Score the candidate by the arithmetic mean of those two validation
+RMSEs at t. Keep the selection score separate. Report the two-seed
+sample SD and the sum of their CPU times through t. The full attempts
+still count against the search allowance. Compare only candidates
+with both seeds and the same release, split and execution environment.
+
+For a T-iteration Bayesian chain retaining S samples, B = T−S iterations
+precede the first retained draw. Replaying a checkpoint t requires t
+iterations and t−B retained draws. This preserves the summands from
+B+1 through t and their divisor. Merely shortening T while keeping S
+fixed would change burn-in. SGD replays use exactly t epochs. The
+first and last observed minima are boundary flags, including one-step
+curves. Check this procedure on existing 100K validation trajectories
+without selecting configurations for another release.
