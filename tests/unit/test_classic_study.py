@@ -35,3 +35,29 @@ def test_study_control_and_external_reference():
     predictions = bayesian_mf(data, data, 3)
     assert predictions.shape == (len(data),)
     assert np.all((predictions >= data.rating_min) & (predictions <= data.rating_max))
+
+
+def test_three_models_share_user_draws_and_control_the_interval_family():
+    from itertools import combinations
+
+    from scripts.paired_rmse import rmse_contrasts
+
+    users = np.array([3, 5, 3, 8, 8, 8])
+    rng = np.random.default_rng(42)
+    errors = {name: rng.normal(size=(3, len(users))) for name in ("cb", "svd", "bayes")}
+    result = rmse_contrasts(users, errors, draws=131, seed=7)
+    samples = np.random.default_rng(7).choice(np.unique(users), (131, 3))
+    assert set(result) == set(combinations(errors, 2))
+    for a, b in combinations(errors, 2):
+
+        def difference(ix, a=a, b=b):
+            return np.sqrt(np.mean(errors[a][:, ix] ** 2, axis=1)) - np.sqrt(np.mean(errors[b][:, ix] ** 2, axis=1))
+
+        manual = [difference(np.concatenate([np.flatnonzero(users == u) for u in row])).mean() for row in samples]
+        np.testing.assert_allclose(result[a, b]["per_seed"], difference(np.arange(len(users))))
+        np.testing.assert_allclose(result[a, b]["interval"], np.quantile(manual, [0.05 / 6, 1 - 0.05 / 6]))
+    with pytest.raises(ValueError, match="two models"):
+        rmse_contrasts(users, {"cb": errors["cb"]})
+    errors["svd"][0, 2] = np.nan
+    with pytest.raises(ValueError, match="finite"):
+        rmse_contrasts(users, errors)

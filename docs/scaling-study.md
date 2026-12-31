@@ -1,0 +1,118 @@
+# Choosing a rating predictor under a compute budget
+
+This prospective study starts at `5a61a62`. The [previous study](classic-results.md)
+used one fixed Bayesian comparator. Its test set is closed. New experiments
+compare separately tuned SVD++, single-alpha CB-SVD++ and Bayesian matrix
+factorization (MF) using only user and item IDs and explicit training ratings.
+
+## What counts as a win?
+
+1. **Quality.** Minimize the mean of per-seed test RMSEs on MovieLens 32M.
+   Compare all three pairs. A winner must beat both alternatives by more
+   than 0.001 RMSE at the simultaneous confidence level below. Report an
+   unresolved comparison if the evidence falls short. Also report MAE,
+   signed bias, absolute-error p95, fraction above two stars and seed SD.
+2. **Equal cost.** For each method select the best validation checkpoint
+   reached by 60, 600, 3,600, 21,600 and 86,400 seconds on the same host
+   and CPU allocation. Mark missing checkpoints as unreached. Freeze the
+   choices before test scoring. Compare separately at each budget. Measure
+   time to first reach the validation RMSE of the frozen, original rank-96
+   SVD++ control on that dataset and split, seed 1. Include the validation
+   pass in that time. A miss is right-censored at the actual stop time.
+3. **Efficiency.** Publish nondominated runs for RMSE, fit wall time and
+   peak memory by dataset and hardware. A dominates B if A is no worse on
+   all three axes and strictly better on at least one. Give cold and warm
+   inference throughput, model bytes, CPU time and search costs separately.
+
+A result describes the explored budget. It cannot certify a global optimum.
+Only the first question on the primary split is confirmatory.
+
+## Partitions and freeze
+
+Use the repository's 80/10/10 random split with training coverage. Build
+all means, histories, priors estimated from data and clusters on training
+rows only. Use validation for every choice, including the stopping epoch.
+Never refit on validation. Clip only for scoring, to the dataset's scale.
+
+* Use 100K for correctness and 1M split 1103 for development. Keep the
+  previous test rows out of all new tuning and benchmarking on that split.
+* Use 10M for transfer checks and 20M for full training. The primary
+  benchmark is the fixed [32M release](https://grouplens.org/datasets/movielens/32m/).
+  Use split 2909 for the primary comparison. Reserve split 4153 for a
+  locked replication with the same profiles and no reselection. Splits
+  and MovieLens releases can overlap. Do not pool them as independent data.
+* Use seed 1 for screening and seeds 3 and 7 for validating finalists.
+  Freeze the release hashes, ordered row hashes, candidate ledger,
+  hyperparameters, execution mode, stopping points and code revision in
+  Git before scoring held-out rows. Confirm with fresh training seeds
+  101, 127, 149, 173 and 197. Pair by seed and row. Report each run.
+* A real 100M study requires a permitted source, its own frozen manifest
+  and a pilot that fits the hard limits. Report a domain change separately.
+  Segmented capacity checks and synthetic workloads cannot decide quality.
+
+## Search and controls
+
+Start from the [previous profiles](../configs/experiments/classic-confirmation.json).
+Give each family the same single-core search allowance per release. On 1M
+use 12 CPU hours per family. For larger sets, first time one fixed profile
+per family on training and validation alone. Before tuning, publish a
+common budget of eight times the slowest completed reference fit in CPU
+seconds, capped at 96 CPU hours per family per release. Charge induction,
+validation, restarts and failed trials. If a family cannot complete a fit,
+report infeasibility and revisit the budget before opening test.
+
+Freeze the exact trial list and order before each search stage. Screen
+ranks 32, 64, 96, 128, 192 and 256 as resources permit. Vary initialization,
+step schedule and separate penalties for SGD. For CB also vary induction,
+cluster counts, group penalties and one shared positive alpha. For Bayesian
+MF vary rank, priors, burn-in and retained draws. Monitor independent chains
+on predictive summaries, effective sample size and Monte Carlo error.
+Record validation curves and compare the last two training budgets. Extend
+a boundary optimum within the allowance or flag it as unresolved. Choose
+the lowest mean validation RMSE among candidates completing the same
+finalist seeds, breaking ties by lower CPU time then frozen trial order.
+No early winner claim from an incomplete search.
+
+For a separate CB ablation hold rank, individual initialization, penalties,
+learning rates, shuffle and epoch fixed. Compare learned clusters with
+independently permuted user and item assignments preserving cluster sizes,
+and with alpha zero. At zero, changing clusters must leave the individual
+trajectory unchanged. Report these controls separately from tuned comparisons.
+
+## Uncertainty and runtime
+
+For user u, method m and seed s store the test count n(u) and squared error
+sum S(u,m,s). For each paired user bootstrap draw with multiplicities w(u),
+compute each seed's RMSE as
+
+    sqrt(sum_u w(u) S(u,m,s) / sum_u w(u) n(u)).
+
+Average differences over seeds after taking square roots. The weighted
+sums exactly reproduce repeating all rows of each sampled user. Use 30,000
+common draws with seed 619. For three pairwise contrasts use two-sided
+Bonferroni percentile endpoints 0.05/6 and 1 − 0.05/6 for nominal 95%
+family coverage. Require the upper endpoint of candidate minus competitor
+below −0.001 for both competitors. These intervals condition on the fitted
+models and shared split. Report seed variability and replication separately.
+
+Use a single core as the primary runtime comparison. Measure multicore
+scaling separately. Start from the same prepared arrays. Time splitting,
+cluster induction, fit, validation, model reload and inference separately.
+The fit budget starts at model construction with the split resident and
+includes all method-specific setup. Use two warmup pairs and ten measured
+pairs in balanced randomized AB/BA order for kernel claims. Require a
+median paired time ratio at most 0.90 and a paired 95% bootstrap upper bound
+below 1.00. Report run order, load, failures and peak memory. Interrupted
+runs cannot establish uninterrupted wall time.
+
+Keep a scalar reference. For exact optimizations compare parameter and
+prediction hashes at matched boundaries. For changed arithmetic freeze
+tolerances before measurement and check against float64. Changed SGD order
+requires fresh quality evidence. Record history visits separately from
+cycles, cache misses and bytes. Unavailable hardware counters stay missing.
+
+Run only in agreed exclusive windows. Bound all project processes together
+to 20 GB RAM with no swap and at most 20 threads. Keep persistent data on
+the laptop and total project storage below 100 GB, including staging and
+checkpoints. Validate limits before starting, reserve time to stop and
+verify outputs, and end only this study's jobs on any conflict.

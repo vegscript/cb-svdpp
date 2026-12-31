@@ -23,6 +23,8 @@ All models used the same 99,996 held-out ratings. See the [individual
 runs and limitations](docs/classic-results.md), [selection curves](docs/classic-development.md)
 and [evaluation protocol](docs/classic-study.md).
 
+See the [prospective three-model study](docs/scaling-study.md) for the next comparison.
+
 ## CPU performance
 
 On one Intel U300 performance core the median time for the 1M benchmark

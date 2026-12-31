@@ -1,33 +1,60 @@
-"""User-cluster bootstrap for two sets of paired, frozen predictions."""
+"""User-level bootstrap for paired rating predictions."""
 
 import argparse
 import json
+from itertools import combinations
 from pathlib import Path
 
 import numpy as np
 
 
-def paired_rmse(users, candidate, baseline, *, draws=10000, seed=619):
-    """Errors are [model seed, rating]. Each bootstrap draw preserves all pairs."""
-    if candidate.shape != baseline.shape or candidate.ndim != 2 or candidate.shape[1:] != users.shape:
-        raise ValueError("unpaired observations")
-    if not users.size or not np.isfinite(candidate).all() or not np.isfinite(baseline).all():
-        raise ValueError("expected finite errors on a nonempty sample")
+def rmse_contrasts(users, errors, *, draws=30000, seed=619):
+    """All paired contrasts, with Bonferroni intervals for the complete family."""
+    names = list(errors)
+    if len(names) < 2 or draws < 1 or users.ndim != 1 or not users.size:
+        raise ValueError("expected at least two models, positive draws and nonempty users")
+    shape = errors[names[0]].shape
+    if len(shape) != 2 or not shape[0] or shape[1:] != users.shape:
+        raise ValueError("expected errors indexed by seed and rating")
     _, group, counts = np.unique(users, return_inverse=True, return_counts=True)
-    sse = np.array([np.bincount(group, e**2) for e in np.vstack((candidate, baseline))])
+    sse = np.empty((len(names), shape[0], len(counts)))
+    for index, name in enumerate(names):
+        if errors[name].shape != shape:
+            raise ValueError("unpaired observations")
+        for row, residuals in zip(sse[index], errors[name], strict=True):
+            row[:] = np.bincount(group, weights=np.square(residuals, dtype=np.float64))
+            if not np.isfinite(row).all():
+                raise ValueError("expected finite squared errors")
+
     rng = np.random.default_rng(seed)
-    delta = np.empty(draws)
-    for i in range(0, draws, 64):
-        size = min(64, draws - i)
-        ids = rng.integers(len(counts), size=(size, len(counts)))
-        weights = np.array([np.bincount(row, minlength=len(counts)) for row in ids], dtype=float)
-        rmse = np.sqrt((weights @ sse.T) / (weights @ counts)[:, None])
-        left, right = np.hsplit(rmse, 2)
-        delta[i : i + size] = (left - right).mean(axis=1)
-    per_seed = np.sqrt((candidate**2).mean(axis=1)) - np.sqrt((baseline**2).mean(axis=1))
-    return dict(
-        per_seed=per_seed.tolist(), mean=float(per_seed.mean()), interval=np.quantile(delta, [0.025, 0.975]).tolist()
-    )
+    scores = np.empty((draws, len(names)))
+    # Bound draw indices and weights even when the user population grows.
+    block = min(64, max(1, (1 << 20) // len(counts)))
+    for i in range(0, draws, block):
+        size = min(block, draws - i)
+        weights = np.empty((size, len(counts)))
+        for row in weights:
+            ids = rng.integers(len(counts), size=len(counts))
+            row[:] = np.bincount(ids, minlength=len(counts))
+        squared = weights @ sse.reshape(-1, len(counts)).T
+        rmse = np.sqrt(squared / (weights @ counts)[:, None])
+        scores[i : i + size] = rmse.reshape(size, len(names), shape[0]).mean(axis=2)
+
+    point = np.sqrt(sse.sum(axis=2) / users.size)
+    tail = 0.05 / (len(names) * (len(names) - 1))
+    results = {}
+    for a, b in combinations(range(len(names)), 2):
+        per_seed = point[a] - point[b]
+        interval = np.quantile(scores[:, a] - scores[:, b], [tail, 1 - tail])
+        results[names[a], names[b]] = dict(
+            per_seed=per_seed.tolist(), mean=float(per_seed.mean()), interval=interval.tolist()
+        )
+    return results
+
+
+def paired_rmse(users, candidate, baseline, *, draws=10000, seed=619):
+    """Original two-model analysis. Each bootstrap draw preserves all pairs."""
+    return rmse_contrasts(users, {0: candidate, 1: baseline}, draws=draws, seed=seed)[0, 1]
 
 
 def compare(left, right):
