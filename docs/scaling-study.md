@@ -362,3 +362,37 @@ fixed would change burn-in. SGD replays use exactly t epochs. The
 first and last observed minima are boundary flags, including one-step
 curves. Check this procedure on existing 100K validation trajectories
 without selecting configurations for another release.
+
+Use `python -m scripts.compare_curves --finalist 1.json 3.json 7.json`
+on three complete `--curve` reports for one profile. File order does
+not affect selection. The result includes a `replay` object suitable
+for `--overrides`. The driver rejects missing or repeated seeds,
+incomplete traces and changes of profile, split, binary or revision
+within the triplet. Keep the hardware fixed separately.
+
+#### 100K procedure check
+
+Use grouped SVD++ and CB with the original 14- and 18-epoch profiles
+at `4ff5615`. All six full validation trajectories matched the archived
+runs at `49aa91a`. For Bayesian MF use the three previously recorded
+[320-iteration chains](math/streaming-bayes.md#observations-on-movielens-100k)
+at `40a546e`. Every row below uses split 1103. The last two columns
+summarize only seeds 3 and 7.
+
+| Profile | Fixed step | Seed 1 | Seed 3 | Seed 7 | Mean RMSE | Seed SD |
+|---|---:|---:|---:|---:|---:|---:|
+| SVD++ | 11 | 0.909961 | 0.910183 | 0.910450 | 0.910317 | 0.000188 |
+| CB | 15 | 0.907585 | 0.907728 | 0.907970 | 0.907849 | 0.000171 |
+| Bayesian MF | 314 | 0.907984 | 0.908743 | 0.910171 | 0.909457 | 0.001010 |
+
+The same validation rows were observed previously and reused across
+seeds. These are checks of the selection procedure, with different
+training budgets and only two additional seeds. An interior minimum
+does not establish chain stability. The Bayesian diagnostic still
+fails. No test metrics, matched compute claim or cross-release
+hyperparameter decision follow from this table.
+
+Fresh seed-3 fits at `4ff5615` using each emitted replay profile
+reproduced every RMSE in the selected prefix exactly, including all
+250 retained Bayesian points after 64 burn-in iterations. The raw
+draw mean and draw RMSE also matched at every retained iteration.
