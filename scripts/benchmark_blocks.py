@@ -20,6 +20,7 @@ from recsys_lab.models.cb_svdpp import CBSVDppConfig, CBSVDppRecommender
 from recsys_lab.models.inference import build_user_context_cache, score_pairs
 from scripts.check_blocks import fixed_order
 from scripts.classic_study import BayesianTrial, design, fingerprint
+from scripts.stream_bayes import score_draw
 from scripts.study_inputs import REGISTRY, verify
 
 
@@ -199,15 +200,6 @@ def paired_scores(kernels, prepare, tolerance):
 
     result = paired(kernels, prepare, checksum)
     return dict(max_error=max_error, **result)
-
-
-def score_draw(draw, users, items, n_users):
-    """Two active features per row, with the item columns following the users."""
-    bias = draw.w
-    factors = np.ascontiguousarray(draw.V)
-    return _native.score_pairs(
-        users, items, draw.w0, bias[:n_users], bias[n_users:], factors[:n_users], factors[n_users:]
-    )
 
 
 def draw_scoring(dataset):

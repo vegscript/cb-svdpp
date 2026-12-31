@@ -505,3 +505,25 @@ separate myFM fit. Use the same error bounds as above on 100K
 (128 sweeps, last 64) and 1M (eight sweeps, last four), rank 32,
 split 1103 and seed 1. Check other ranks on the repeated-pair
 fixture. Retain the stored predictor as an independent reference.
+
+### Integrated replay
+
+In separate processes, fit the stored model, call each retained
+sample's `predict_score` on the validation CSR, then refit with
+`posterior_mean` and compare at every callback. The stored 100K
+mean matched the original hash. The native mean matched the preceding
+native callback check bit for bit. The table gives upper bounds on
+the observed maxima against the stored path.
+
+| Release | Prefixes | Raw draw | Running mean | Clipped RMSE |
+|---|---:|---:|---:|---:|
+| 100K | 64 | 8.89e−15 | 7.11e−15 | 2.23e−16 |
+| 1M | 4 | 9.77e−15 | 8.89e−15 | 0 |
+
+Both checks passed. Streamed validation and frozen replay now use the
+same pair scorer for int32 IDs at the six study ranks. Other inputs
+retain the sparse scorer. The training CSR and Gibbs updates are
+unchanged. For m target rows, the two ID arrays occupy 8m bytes in
+place of 28m+4 for the target CSR. Packing the factors can temporarily
+add 8(U+I) × rank bytes per draw. The earlier 32M peak predates this
+change. Measure it again before relying on the new path at scale.
