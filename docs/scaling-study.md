@@ -281,3 +281,37 @@ far. The frontier includes 12 rating-order SVD++, 11 user-order SVD++
 and three user-order CB checkpoints. Differences below a MiB can affect
 dominance. The timings are single observations on a busy laptop. These
 are checks of the comparison procedure, not a model ranking.
+
+## First 1M screening stage
+
+The [screening list](../configs/experiments/scale-1m-screen.json)
+contains only overrides. For each family, index zero is the unmodified
+previous reference, including its original stopping point. For subsequent
+SGD indices merge the common base into that family's reference, then one
+row from the shared list in file order. For CB append the CB rows in
+file order, each relative to the same base. For Bayesian MF apply its
+base and one row to the reference. Changes are never cumulative.
+This specifies 20 SVD++, 31 CB-SVD++ and 15 Bayesian MF trials, all at
+split 1103. Both SGD methods use the same common controls after the
+reference. Cluster-specific factors have one shared mixing weight.
+[Epoch decay](math/learning-rate.md)
+is an optimizer choice and never depends on test scores.
+
+Use `python -m scripts.profile_models ml1m METHOD --curve --candidate I`
+on one pinned CPU in a released window. Start with seed 1 and process
+each family's indices in increasing order. The three lists have different
+costs. Count the CPU time of every attempt, including process startup,
+induction, validation, failed attempts and retries. The first stage
+may consume up to 21,600 CPU seconds per family, leaving at least
+21,600 of the original 43,200 CPU seconds for refinement and finalists.
+Unused time stays with that family. The individual driver runs a
+single trial. The surrounding scheduler must enforce the remaining time.
+
+Rank completed trials by minimum validation RMSE, then total CPU
+through scoring that checkpoint and finally list position. Keep the
+exact step of the chosen minimum. A candidate at a chain length, rank,
+epoch or search boundary stays unresolved until extended or explicitly
+reported. Before launching refinement, record a new ordered list and
+the leftover allowance. Re-evaluate the selected steps with common
+seeds 3 and 7. Do not select different steps on those seeds. Retain
+full validation traces for diagnostic comparisons. No test access.

@@ -5,7 +5,7 @@ import json
 import os
 import resource
 import subprocess
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from importlib.metadata import version
 from pathlib import Path
 from time import perf_counter, process_time
@@ -149,13 +149,25 @@ def trajectory(train, valid, trial, seed):
     )
 
 
+def screening_trials(method):
+    root = Path("configs/experiments")
+    plan = json.loads((root / "scale-1m-screen.json").read_text())
+    if method == "bayes":
+        return [BayesianTrial()] + [BayesianTrial(**(plan["bayes_base"] | row)) for row in plan["bayes"]]
+    control = Trial(**json.loads((root / "classic-confirmation.json").read_text())[method])
+    changes = plan["sgd"] + (plan["cb"] if method == "cb" else [])
+    return [control] + [replace(control, **(plan["sgd_base"] | row)) for row in changes]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dataset", choices=["ml100k", "ml1m", "ml10m", "ml20m", "ml32m"])
     parser.add_argument("method", choices=["cb", "svd", "bayes"])
     parser.add_argument("--curve", action="store_true", help="time each validation checkpoint")
     parser.add_argument("--seed", type=int, choices=[1, 3, 7], default=1)
-    parser.add_argument("--overrides", type=json.loads, default={})
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--overrides", type=json.loads, default={})
+    selection.add_argument("--candidate", type=int, help="frozen zero-based 1M screening index")
     args = parser.parse_args()
     if not isinstance(args.overrides, dict) or (not args.curve and (args.overrides or args.seed != 1)):
         parser.error("seed changes and JSON profile overrides require --curve")
@@ -165,7 +177,12 @@ def main():
         parser.error("use a clean checkout for measurements")
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     profiles = json.loads(Path("configs/experiments/classic-confirmation.json").read_text())
-    if args.method == "bayes":
+    if args.candidate is not None:
+        candidates = screening_trials(args.method)
+        if args.dataset != "ml1m" or args.seed != 1 or not args.curve or not 0 <= args.candidate < len(candidates):
+            parser.error("--candidate requires ml1m, seed 1, --curve and a valid plan index")
+        trial = candidates[args.candidate]
+    elif args.method == "bayes":
         trial = BayesianTrial(**args.overrides)
     else:
         trial = Trial(**{**profiles[args.method], **args.overrides})
@@ -184,6 +201,7 @@ def main():
     result = run(split.train, split.validation, trial, seed=args.seed)
     result.update(
         method=args.method,
+        candidate=args.candidate,
         dataset=data.name,
         split_seed=split_seed,
         cpu=next(iter(os.sched_getaffinity(0))),

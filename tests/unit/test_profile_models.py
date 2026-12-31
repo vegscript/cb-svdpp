@@ -78,3 +78,28 @@ def test_trajectory_reproduces_untimed_fit_and_charges_validation(kind):
         with pytest.raises(ValueError, match="requires validation"):
             model.fit(train, on_validation=lambda *args: None)
         assert [row["rmse"] for row in curve] == model.fit(train, validation=valid).validation_rmse
+
+
+def test_screening_order_and_family_controls():
+    import json
+    from dataclasses import asdict
+    from pathlib import Path
+
+    from scripts.profile_models import screening_trials
+
+    profiles = json.loads(Path("configs/experiments/classic-confirmation.json").read_text())
+    svd, cb, bayes = (screening_trials(method) for method in ("svd", "cb", "bayes"))
+    assert [len(svd), len(cb), len(bayes)] == [20, 31, 15]
+    for trials in (svd, cb, bayes):
+        assert len(trials) == len(set(trials))
+        assert {t.rank for t in trials} == {32, 64, 96, 128, 192, 256}
+    assert svd[0] == Trial(**profiles["svd"])
+    assert cb[0] == Trial(**profiles["cb"])
+    assert bayes[0] == BayesianTrial()
+    assert all(t.alpha == 0 for t in svd)
+    assert all(0 < t.alpha <= 1 for t in cb)
+    for left, right in zip(svd[1:], cb[1 : len(svd)], strict=True):
+        assert {**asdict(left), "alpha": right.alpha} == asdict(right)
+    assert {t.rate_decay for t in svd} == {1, 0.96, 0.92}
+    assert {t.iterations - t.retained for t in bayes} == {64, 128}
+    assert {t.retained for t in bayes} == {64, 256, 512}
