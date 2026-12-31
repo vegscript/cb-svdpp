@@ -112,3 +112,9 @@ Peak memory covers the two kernels and the prepared data together.
 These measurements exclude cold cache construction and model fitting.
 They cannot be added to the earlier paired medians to infer an
 end-to-end speedup.
+
+The integrated scorer at `ba3a196` reproduced all 14 SVD++ and 18 CB
+validation RMSEs and the [two previous hashes](learning-rate.md) on
+100K. Fitted and reloaded models matched the reference for both orders,
+including fallback ranks. The full suite passed 316 checks with three
+historical artifact checks skipped.
