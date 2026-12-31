@@ -224,3 +224,57 @@ B, use t iterations and t−B retained draws. The additional draw mean and
 raw draw RMSE describe the individual draw, separate from the cumulative
 predictor. Capture stdout from each process separately and preserve
 failures. Only complete JSON records can enter a comparison.
+
+### Reproducing the development comparison
+
+Use one host and the same CPU allocation throughout. The following
+assumes a clean checkout, the thread limits above and a fresh output
+directory. List the seed-1 SVD++ control first. The comparison checks
+the profile, revision, binary, CPU number, input and split identities,
+complete step sequences and cumulative resource counters. CPU numbers
+alone cannot verify host identity. Keep runs from different machines
+separate. Missing models or missed budgets produce null choices.
+
+```sh
+out=artifacts/benchmarks/curves-100k
+mkdir "$out" || exit 1
+for model in svd cb bayes; do
+    taskset -c "$CPU" python -m scripts.profile_models ml100k "$model" --curve > "$out/$model.json" || exit 1
+done
+for model in svd cb; do
+    taskset -c "$CPU" python -m scripts.profile_models ml100k "$model" --curve \
+        --overrides '{"sgd_order":"user"}' > "$out/$model-user.json" || exit 1
+done
+python -m scripts.compare_curves "$out/svd.json" "$out/cb.json" "$out/bayes.json" \
+    "$out/svd-user.json" "$out/cb-user.json"
+```
+
+With a fixed split, validating more checkpoints can favor a method
+through selection noise. Use these choices only for development. The
+final comparison requires frozen profiles, fresh seeds and held-out rows.
+
+### 100K trajectory check
+
+Revision `74d7d4c`, U300 CPU 1, split 1103, seed 1. All three original
+profiles reproduced the previous final prediction hashes. The two
+grouped runs reproduced their earlier validation curves exactly. The
+target was the original SVD++ final RMSE, 0.9100122724262367. Times
+include induction, training and validation. The last column measures
+peak process RSS for the **whole** run.
+
+| Profile | First hit (s) | Minimum RMSE | Step | Time at minimum (s) | Peak (MiB) |
+|---|---:|---:|---:|---:|---:|
+| SVD++, rating | 17.30 | 0.908216 | 12 | 17.30 | 250.17 |
+| CB, rating | 35.12 | 0.908181 | 16 | 42.38 | 294.65 |
+| Bayesian MF | Miss by end at 20.95 s | 0.915043 | 128 | 20.95 | 262.00 |
+| SVD++, user | 2.11 | 0.909961 | 11 | 2.11 | 250.45 |
+| CB, user | 5.66 | 0.907585 | 15 | 5.97 | 294.36 |
+
+All five fits finished before 60 seconds. Larger deadlines add no
+evidence here. Bayesian MF attained its minimum at the last draw, so
+the chain length remains an open search dimension. Of 128 checkpoints,
+26 were nondominated on time through validation, RMSE and peak RSS so
+far. The frontier includes 12 rating-order SVD++, 11 user-order SVD++
+and three user-order CB checkpoints. Differences below a MiB can affect
+dominance. The timings are single observations on a busy laptop. These
+are checks of the comparison procedure, not a model ranking.
