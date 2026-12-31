@@ -40,3 +40,19 @@ def test_parallel_comparison_scores_all_cold_calls_on_fixed_rows(monkeypatch):
     assert sorted(counts) == [1] * 12 + [2] * 12
     assert result["rows"] == len(data)
     assert result["hashes"]["serial"] == result["hashes"]["parallel"]
+
+
+def test_two_relations_preserve_raw_scores_with_repeated_pairs(monkeypatch):
+    from types import SimpleNamespace
+
+    from scripts import benchmark_blocks
+
+    pytest.importorskip("myfm")
+    _, data = fixture_model(0.08, "float32", 3, 0.03)
+    train = data.subset(np.array([2, 0, 3, 1, 0, 5, 6, 7]), name="train")
+    split = SimpleNamespace(train=train, validation=data)
+    monkeypatch.setattr(benchmark_blocks, "training_split", lambda name: (split, 1103))
+    result = benchmark_blocks.relation_blocks("ml100k")
+    assert result["sweeps"] == 8
+    assert result["max_error"] <= 1e-10
+    assert train._materialized_user_ids is train._materialized_item_ids is None

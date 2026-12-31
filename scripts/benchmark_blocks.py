@@ -1,4 +1,4 @@
-"""Measure a fixed-order epoch, stable grouping, context construction or pair scoring."""
+"""Run paired kernel measurements for SVD++, CB-SVD++ and Bayesian MF."""
 
 import argparse
 import hashlib
@@ -73,7 +73,7 @@ def training_split(dataset):
     data = load_ratings_data_from_manifest(manifest, prefer_interaction_arrays=True)
     if data.name != dataset:
         raise ValueError("dataset mismatch")
-    seed = 1103 if dataset == "ml1m" else 2909
+    seed = 1103 if dataset in ("ml100k", "ml1m") else 2909
     return random_split_with_train_coverage(data, seed=seed), seed
 
 
@@ -179,6 +179,55 @@ def sparse_design(dataset):
     return dict(dataset=dataset, split_seed=seed, rows=len(split.train), **result)
 
 
+def relation_blocks(dataset):
+    from myfm import RelationBlock
+    from scipy.sparse import eye
+
+    from scripts.classic_study import BayesianTrial
+
+    split, seed = training_split(dataset)
+    valid = design(split.validation)
+    sweeps = {"ml100k": 8, "ml1m": 1}[dataset]
+    trial = BayesianTrial(iterations=sweeps, retained=1)
+
+    def fit(train, blocks):
+        model = trial.model(1)
+        if blocks:
+            features = None
+            relations = [
+                RelationBlock(train.user_ids, eye(train.n_users, format="csr")),
+                RelationBlock(train.item_ids, eye(train.n_items, format="csr")),
+            ]
+        else:
+            features, relations = design(train), []
+        model.fit(
+            features,
+            train.ratings,
+            X_rel=relations,
+            n_iter=sweeps,
+            n_kept_samples=1,
+            grouping=[0] * train.n_users + [1] * train.n_items,
+            callback=lambda *_: (False, None),
+        )
+        return model.predict(valid)
+
+    reference = None
+    max_error = 0.0
+
+    def checksum(_, scores):
+        nonlocal reference, max_error
+        if reference is None:
+            reference = scores.copy()
+        max_error = max(max_error, float(np.max(np.abs(scores - reference))))
+        if not np.isfinite(scores).all() or max_error > 1e-10:
+            raise ValueError("relation block score mismatch")
+        return fingerprint(scores)
+
+    kernels = {"csr": lambda train: fit(train, False), "blocks": lambda train: fit(train, True)}
+    result = paired(kernels, lambda: (copy(split.train),), checksum)
+    return dict(dataset=dataset, split_seed=seed, sweeps=sweeps, max_error=max_error, **result)
+
+
 def main():
     if subprocess.check_output(["git", "status", "--porcelain"]):
         raise SystemExit("use a clean checkout")
@@ -187,6 +236,7 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     for flag in ("--grouping", "--contexts", "--scoring", "--design", "--parallel"):
         modes.add_argument(flag, choices=["ml1m", "ml20m", "ml32m"])
+    modes.add_argument("--relations", choices=["ml100k", "ml1m"])
     options = parser.parse_args()
     cpus = sorted(os.sched_getaffinity(0))
     if options.parallel:
@@ -195,6 +245,8 @@ def main():
         results = [("parallel", validation_kernel(options.parallel, workers=len(cpus)))]
     elif len(cpus) != 1:
         parser.error("pin one CPU for serial measurements")
+    elif options.relations:
+        results = [("relations", relation_blocks(options.relations))]
     elif options.grouping:
         results = [("grouping", grouping(options.grouping))]
     elif options.design:

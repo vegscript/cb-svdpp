@@ -367,3 +367,27 @@ fails, retain CSR and stop the substitution experiment. If it passes,
 repeat the score check over a 128-sweep chain with 64 discarded draws
 before considering paired performance measurements. Short-chain
 agreement cannot certify equivalence of long trajectories.
+
+At `dacb739` the expanded matrices were byte-identical in both tests.
+Over eight sweeps the largest absolute parameter difference was
+3.11e−15, the largest raw score difference 5.33e−15 and the largest
+clipped prefix RMSE difference 4.45e−16 or less. All explicit dot
+product checks passed. Over 128 sweeps on 100K the maxima for the
+raw scores were 1.25e−13, 9.86e−14 and 1.12e−13 or less for seeds
+1, 3 and 7 respectively. The maximum prefix RMSE difference remained
+below 2.23e−16. Both checks passed with finite scores.
+
+### Timing protocol for the two encodings
+
+If the 128-sweep check passes, measure split 1103 on 100K (eight
+sweeps) and 1M (one sweep) at rank 32 and seed 1. This is a workload
+check. Neither arm estimates a converged model. On one CPU start
+from the same selected training rows with no ID caches. Include
+model creation, feature construction, training and the last draw's
+raw predictions on a resident validation CSR. Keep one draw and
+disable callback diagnostics in both arms. Exclude hashing. Require
+maximum absolute score difference ≤ 1e−10 in every pair. Use the
+study's balanced warmups, ten measured pairs and speed threshold
+for each release. The combined peak RSS cannot establish a memory
+advantage for either arm. A change to the default training code
+would also require long-chain validation and full-size measurements.
