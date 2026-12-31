@@ -282,3 +282,23 @@ can be resident in this process while charged elsewhere. Treat these
 two peaks separately. The larger RSS observation is 3.46 decimal GB.
 One sweep fits locally. Neither this run nor the retained-draw arithmetic
 establishes that a complete high-rank chain fits the project-wide cap.
+
+## Separating burn-in and averaging length
+
+The 256-draw diagnostic failed. Repeat the 100K diagnostic with the
+same three seeds, split, priors and rank, now discarding 128 draws and
+retaining 1,024. Check that the raw individual-draw means and RMSEs at
+absolute iterations 129 through 320 reproduce the earlier runs exactly.
+They exclude the running average and must be invariant to the decision
+to drop additional draws from it.
+
+At total iteration 320 compare the old 256-draw predictor with the new
+192-draw predictor. They use the same sampler trajectory and sweep count.
+At 256 retained draws also compare B=64 with B=128, explicitly charging
+the additional 64 sweeps. These paired differences describe these
+prefixes only. For B=128 report the 256, 512 and 1,024 retained prefixes
+and apply the same stability thresholds to the last doubling. Use
+`--overrides '{"iterations":1152,"retained":1024}'` in the previous
+command and pass `--prefixes 192 256 512 1024` to the diagnostic.
+Keep the 1M search list fixed regardless of this outcome. Use only
+training and validation for this local procedural check.
