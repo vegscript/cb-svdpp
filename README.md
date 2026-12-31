@@ -5,9 +5,23 @@ with a Python interface. One fixed weight mixes individual and cluster
 factors for users, items and implicit feedback. The [model specification](docs/math/models/cb_svdpp.md)
 spells out the choices left open by the paper.
 
-The native implementation [matches the previous MovieLens 1M result](docs/classic-development.md)
-at **0.853704 validation RMSE**. The [paired study](docs/classic-study.md)
-compares tuned models on a separate split.
+## MovieLens 1M
+
+CB-SVD++ reached **0.841500 test RMSE** across five training seeds.
+The paired reduction against tuned SVD++ was 0.001837 (95% user
+bootstrap interval 0.001460 to 0.002213). The comparison with Bayesian
+MF was inconclusive on RMSE. Bayesian MF achieved the lowest MAE.
+
+| Model | Test RMSE | Test MAE |
+| --- | ---: | ---: |
+| CB-SVD++ | 0.841500 | 0.658328 |
+| SVD++ | 0.843337 | 0.659950 |
+| Earlier CB-SVD++ profile | 0.855163 | 0.670885 |
+| Bayesian MF | 0.841667 | 0.656356 |
+
+All models used the same 99,996 held-out ratings. See the [individual
+runs and limitations](docs/classic-results.md), [selection curves](docs/classic-development.md)
+and [evaluation protocol](docs/classic-study.md).
 
 ## Build and verify
 
