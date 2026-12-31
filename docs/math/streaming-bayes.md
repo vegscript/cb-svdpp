@@ -90,3 +90,73 @@ have R-hat below 1.01, bulk ESS at least 400, MCSE at most 0.001 stars
 and the absolute mean paired RMSE change from 128 to 256 draws is at
 most 0.001. Any failure leaves the boundary open. A diagnostic pass
 does not identify the best rank or prior. No test access.
+
+### Estimator and verification
+
+Follow the [Stan diagnostic definitions](https://mc-stan.org/docs/reference-manual/analysis.html)
+with the symmetric [Blom plotting positions used by ArviZ](https://github.com/arviz-devs/arviz/blob/v0.22.0/arviz/stats/diagnostics.py#L471-L511).
+For M half-chains of length n, W is the mean within-chain sample
+variance and V = (1−1/n) W + Var(chain means), using sample variance
+for the second term. R-hat is √(V/W). Apply it to normal quantiles
+of (rank−3/8)/(Mn+1/4) using pooled average ranks. Repeat on absolute
+deviations from the pooled median and report the larger result.
+
+For lag t, center each half-chain on its own mean. Sum products of
+centered values t places apart and divide by n. Padding each chain
+to 2n before transforming prevents wrap-around for lags below n.
+The inverse transform of the squared Fourier magnitudes then gives
+these same product sums. Let C(t) be the mean resulting autocovariance.
+Set ρ(0) = 1 and ρ(t) = 1 − (W−C(t))/V for t > 0. Pair consecutive
+lags starting at zero, discard any unpaired last lag, stop before the
+first nonpositive pair and take cumulative minima of the positive
+pairs. For their sum P use ESS = Mn / max(1, 2P−1). The cap at Mn
+declines any variance reduction from negative autocorrelation. Compute
+bulk ESS on normal ranks and mean ESS on the original series. MCSE is
+the pooled sample SD divided by the square root of mean ESS. A zero
+within-chain variance is an error, never a convergence pass.
+
+The [tests](../../tests/unit/test_chain_diagnostics.py) recompute ranks
+by counting, use a separate inverse normal function and enumerate lagged
+products directly, including tied values and an odd half-chain length.
+They also exercise chain location shifts, unequal scales and mismatched
+or repeated runs.
+
+```sh
+out=artifacts/benchmarks/chain-100k
+mkdir "$out" || exit 1
+for seed in 1 3 7; do
+    taskset -c "$CPU" python -m scripts.profile_models ml100k bayes --curve --seed "$seed" \
+        --overrides '{"iterations":320,"retained":256}' > "$out/$seed.json" || exit 1
+done
+python -m scripts.chain_diagnostics "$out/1.json" "$out/3.json" "$out/7.json"
+```
+
+### Observations on MovieLens 100K
+
+Revision `40a546e`, one pinned U300 CPU, one process at a time.
+All 64 original seed-1 validation errors and both predictive traces
+matched the corresponding prefix exactly. The three full runs consumed
+114.37 CPU seconds in total through final prediction, excluding imports,
+data loading and splitting. Peak process RSS was 262.02 MiB.
+
+| Retained | Seed 1 | Seed 3 | Seed 7 | Mean RMSE | Seed SD |
+|---:|---:|---:|---:|---:|---:|
+| 64 | 0.915043 | 0.915923 | 0.916450 | 0.915806 | 0.000711 |
+| 128 | 0.910814 | 0.911956 | 0.913109 | 0.911960 | 0.001147 |
+| 256 | 0.908112 | 0.908757 | 0.909971 | 0.908947 | 0.000944 |
+
+| Trace | Retained | R-hat | Bulk ESS | Mean ESS | MCSE |
+|---|---:|---:|---:|---:|---:|
+| Draw mean | 64 | 1.1061 | 21.8 | 21.1 | 0.001298 |
+| Draw mean | 128 | 1.0283 | 105.7 | 106.0 | 0.000574 |
+| Draw mean | 256 | 1.0051 | 304.5 | 300.7 | 0.000358 |
+| Draw RMSE | 64 | 1.3764 | 6.6 | 6.8 | 0.003972 |
+| Draw RMSE | 128 | 1.1690 | 12.3 | 11.5 | 0.002856 |
+| Draw RMSE | 256 | 1.0301 | 50.8 | 42.2 | 0.001282 |
+
+**The stability rule fails.** The final doubling improved every seed by
+0.00270 to 0.00320 RMSE, averaging 0.00301. Both bulk ESS values remain
+below 400. The individual-draw RMSE also misses the R-hat and MCSE
+thresholds. Treat the MCSE estimates as provisional while mixing is
+poor. The reference was still improving appreciably. Vary burn-in and
+chain length separately within the subsequent search allowance.
