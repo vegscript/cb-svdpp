@@ -455,6 +455,37 @@ reproduced every RMSE in the selected prefix exactly, including all
 250 retained Bayesian points after 64 burn-in iterations. The raw
 draw mean and draw RMSE also matched at every retained iteration.
 
+### Selecting profiles for a locked replay
+
+Use one ordered list of completed seed-1 trajectories beginning with
+the original SVD++ control. Preserve the trial order across retries.
+Mark each nominated finalist by attaching both additional curves
+(seeds 3 and 7) for exactly the same profile. A missing member of a
+triplet invalidates selection. Include every family. Record failed
+attempts and CPU charges separately in the search ledger.
+
+**Quality choice.** Within each family minimize the tuple (mean RMSE
+on seeds 3 and 7 at the seed-1 stopping step, combined CPU seconds on
+those two seeds through that step, original position). **Budget choices.**
+At each deadline include only fully scored seed-1 checkpoints. Minimize
+(validation RMSE, CPU seconds, original position, step) separately per
+family. Record a miss as null. These answer different questions. A
+more expensive finalist cannot replace a missing deadline.
+
+Store each distinct replay profile once. For Bayesian MF include burn-in
+in the iteration count. Reference these same profiles from all applicable
+budgets and both splits. No rule may use split 4153 for selection.
+A generated selection is a proposal. Commit it with its input registry,
+ordered candidate ledger, code and binary identities, diagnostic results
+and unresolved boundaries before any confirmatory scoring.
+
+Exercise this on 100K split 1103 using the original SVD++ control, then
+the original grouped SVD++, grouped SVD++ with decay 0.96, grouped CB
+and original Bayesian profiles. Nominate all but the control. Recompute
+all choices by direct enumeration and require identical candidate indices,
+steps, missed deadlines and replay parameters. Reuse earlier validation
+curves to check matched profiles. This small panel tests selection only.
+
 ### Memory check for paired comparisons
 
 Load one residual vector per method and seed, reduce it to per-user
