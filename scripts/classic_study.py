@@ -93,25 +93,51 @@ class Trial:
         )
 
 
-def bayesian_mf(train, target, seed):
-    from myfm import MyFMRegressor
+def design(data):
+    """Two active features per rating. Their only interaction is the user-item dot product."""
     from scipy.sparse import csr_matrix
 
-    def design(data):
-        # Exactly two nonzeros per row. Their only interaction is the user-item dot product.
-        idx = np.column_stack((data.user_ids, train.n_users + data.item_ids)).ravel()
-        return csr_matrix(
-            (np.ones(idx.size), idx, np.arange(0, idx.size + 1, 2)), shape=(len(data), train.n_users + train.n_items)
+    idx = np.column_stack((data.user_ids, data.n_users + data.item_ids)).ravel()
+    return csr_matrix(
+        (np.ones(idx.size), idx, np.arange(0, idx.size + 1, 2)), shape=(len(data), data.n_users + data.n_items)
+    )
+
+
+@dataclass(frozen=True)
+class BayesianTrial:
+    rank: int = 32
+    iterations: int = 128
+    retained: int = 64
+    alpha_0: float = 1.0
+    beta_0: float = 1.0
+    gamma_0: float = 1.0
+
+    def model(self, seed):
+        from myfm import MyFMRegressor
+
+        if self.rank < 1 or not 1 <= self.retained <= self.iterations:
+            raise ValueError("invalid rank or posterior sample count")
+        for prior in (self.alpha_0, self.beta_0, self.gamma_0):
+            if not np.isfinite(prior) or prior <= 0:
+                raise ValueError("prior parameters must be finite and positive")
+        return MyFMRegressor(
+            rank=self.rank, random_seed=seed, alpha_0=self.alpha_0, beta_0=self.beta_0, gamma_0=self.gamma_0
         )
 
-    fm = MyFMRegressor(rank=32, random_seed=seed)
-    fm.fit(
-        design(train),
-        train.ratings.astype(float),
-        n_iter=128,
-        n_kept_samples=64,
-        grouping=[0] * train.n_users + [1] * train.n_items,
-    )
+    def fit(self, model, train, features):
+        model.fit(
+            features,
+            train.ratings.astype(float),
+            n_iter=self.iterations,
+            n_kept_samples=self.retained,
+            grouping=[0] * train.n_users + [1] * train.n_items,
+        )
+
+
+def bayesian_mf(train, target, seed):
+    trial = BayesianTrial()
+    fm = trial.model(seed)
+    trial.fit(fm, train, design(train))
     return np.clip(fm.predict(design(target)), train.rating_min, train.rating_max)
 
 

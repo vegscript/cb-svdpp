@@ -116,3 +116,36 @@ to 20 GB RAM with no swap and at most 20 threads. Keep persistent data on
 the laptop and total project storage below 100 GB, including staging and
 checkpoints. Validate limits before starting, reserve time to stop and
 verify outputs, and end only this study's jobs on any conflict.
+
+## Reference fit driver
+
+Run one fresh process per method from a clean Linux checkout with the
+comparison extra installed. The following illustrates a development run
+inside an already limited job. Set CPU to one available logical core.
+
+```sh
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMBA_NUM_THREADS=1
+for method in cb svd bayes; do
+    taskset -c "$CPU" python -m scripts.profile_models ml100k "$method"
+done
+```
+
+The driver uses the previous reference settings and seed 1. It reports
+JSON on stdout. Compare input and split hashes across methods and check
+the binary hash between repeated runs. No test predictions are made.
+Setup includes CB induction or Bayesian training matrix construction.
+Fit includes setup. Time through validation includes the first prediction
+and RMSE. The warm repeat rebuilds the two-column sparse encoding for
+Bayesian MF and reuses the native models' user and item caches. Both
+calls must return identical predictions. Peak process RSS includes
+imports. Hashing and diagnostic work counts follow the timing interval.
+This pilot does not measure model reload or tune any profile.
+
+A user with r training rows, h distinct items and g represented clusters
+causes r·h item and r·g group visits per history loop per epoch, even
+with repeated ratings. Summing these products counts one accumulation
+loop or one update loop. The current zero-alpha control still traverses
+its dummy group. For Bayesian MF the two active columns u and U+i yield
+only one interaction, the dot product of their factors. Each retained
+draw stores one intercept, U+I biases and (U+I)·rank factor values.
+The reported count excludes sampler workspace and metadata.
