@@ -297,15 +297,29 @@ reference. Cluster-specific factors have one shared mixing weight.
 [Epoch decay](math/learning-rate.md)
 is an optimizer choice and never depends on test scores.
 
-Use `python -m scripts.profile_models ml1m METHOD --curve --candidate I`
+Use `python -m scripts.screen METHOD I`
 on one pinned CPU in a released window. Start with seed 1 and process
 each family's indices in increasing order. The three lists have different
 costs. Count the CPU time of every attempt, including process startup,
 induction, validation, failed attempts and retries. The first stage
 may consume up to 21,600 CPU seconds per family, leaving at least
 21,600 of the original 43,200 CPU seconds for refinement and finalists.
-Unused time stays with that family. The individual driver runs a
-single trial. The surrounding scheduler must enforce the remaining time.
+Unused time stays with that family. Each invocation starts one
+`scripts.profile_models ml1m METHOD --curve --candidate I` process.
+Keep the entire `artifacts/benchmarks/scale-1m-screen` directory together
+between windows. The three families share a lock and have separate balances.
+
+The Linux driver charges the increase in child user plus system CPU time
+in microseconds, including startup and waited-for subprocesses. Ledger
+maintenance in the parent is excluded. It sets the trial's hard CPU limit
+with `prlimit` to the remaining whole seconds minus one for launch and
+accounting. This per-process limit assumes the single training process
+above. The enclosing allocation still controls memory, tasks and wall
+time. Charge failed runs and retry the same index. If a failure persists,
+stop that family and report the incomplete search. If the driver itself
+is interrupted, a pending record blocks all starts until the attempt is
+reconciled against the ledger and the unit's CPU accounting. Never treat
+missing time as zero.
 
 Rank completed trials by minimum validation RMSE, then total CPU
 through scoring that checkpoint and finally list position. Keep the
