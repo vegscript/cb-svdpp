@@ -61,6 +61,13 @@ Neither source was downloaded. Eligibility must be established before
 running a study on either. Concatenating overlapping MovieLens releases
 would duplicate observations and cannot supply an independent 100M test.
 
+The [2014 Amazon release](https://mcauleylab.ucsd.edu/public_datasets/data/amazon/datasets.html)
+reports 142.8 million raw reviews but 82.68 million after removing
+duplicate items. Large files require a request. The [2018 release](https://cseweb.ucsd.edu/~jmcauley/datasets/amazon_v2/index.html)
+offers a ratings-only file for 233.1 million reviews. The release page
+did not establish permission for the intended public project. Neither
+release was downloaded or used.
+
 ## Search and controls
 
 Start from the [previous profiles](../configs/experiments/classic-confirmation.json).

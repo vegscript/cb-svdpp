@@ -410,3 +410,12 @@ The eight-sweep 100K workload was slower with blocks. The one-sweep
 22.5%. Both release and sweep count changed, so the two ratios alone
 cannot identify a size effect. Measure 100K again with one sweep,
 keeping all other settings and checks fixed. Keep CSR as the reference.
+
+The matched one-sweep control at `9c78b58` used
+`--relations ml100k --sweeps 1`. Median wall / CPU times in milliseconds
+were 199.96 / 171.51 for CSR and 225.34 / 193.84 for blocks. The paired
+ratio was 1.1538 [1.1079, 1.2252], maximum raw score error 8.88e−16,
+load 22.29–22.99 and peak RSS 261.80 MiB. The direction still differs
+between releases at one sweep. Dataset dimensions, sparsity and locality
+also differ. The benefit on 1M merits testing on longer fits before
+switching representations. No general training speedup follows.
