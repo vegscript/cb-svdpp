@@ -38,3 +38,21 @@ training and validation row hashes also matched.
 
 This checks compatibility across the grouping, context and schedule
 changes. It does not estimate the effect of decay on accuracy.
+
+## Extending a boundary minimum on 100K
+
+In the [selection check](../scaling-study.md#selecting-profiles-for-a-locked-replay)
+the grouped SVD++ minimum with δ=0.96 was at the final epoch 14.
+Double the original 14 and 18 epoch limits to 28 for grouped SVD++
+and 36 for grouped CB, respectively. Within each family compare
+δ=1 and δ=0.96 with the same initial rate, rank, split, shuffle,
+induction and penalties. Keep CB at α=0.08. All other parameters
+come from the original profile. Use 100K split 1103, seeds 1, 3 and
+7. Verify every available matching prefix against the shorter runs.
+
+Select each schedule's minimum on seed 1 and compare it on seeds 3 and
+7. Also report paired differences at both selected epochs, holding
+the number of passes fixed. These identify whether the direction is
+sensitive to the stopping rule. Keep any boundary result unresolved.
+This is a local optimizer check with previously inspected validation
+data. Do not change the frozen 1M list or access any test scores.

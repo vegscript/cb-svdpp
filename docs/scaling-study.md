@@ -486,6 +486,29 @@ all choices by direct enumeration and require identical candidate indices,
 steps, missed deadlines and replay parameters. Reuse earlier validation
 curves to check matched profiles. This small panel tests selection only.
 
+Run `python -m scripts.select_profiles index.json`. The index is an
+ordered JSON array of arrays of curve filenames relative to its own
+directory. Each inner array holds either one screening file or three
+finalist files in any seed order. Put the control first. The output
+references zero-based candidate and profile positions. The release
+and ordered curve digests cover canonical JSON with sorted object
+keys, compact separators and groups sorted internally by seed.
+The proposal contains no test scores and cannot establish completeness
+of the search ledger on its own.
+
+At `9a6143b` all 13 fresh 100K fits passed the input checks. All nine
+matched validation traces for grouped SVD++, grouped CB and Bayesian
+MF reproduced the earlier values (first 64 retained draws for Bayesian
+MF). Direct enumeration agreed on all three quality selections and
+all 15 deadline selections, with four unique replays. The grouped
+SVD++ decay profile at epoch 14 won among the two SVD++ finalists.
+For every deadline the seed-1 SVD++ choice was the rating-order
+control at epoch 12. That control was outside the finalist list in
+this procedural check. CB used epoch 15 and the Bayesian reference
+used all 128 sweeps in both comparisons. The latter is a known short
+chain. These results provide no comparison of tuned model quality.
+
+
 ### Memory check for paired comparisons
 
 Load one residual vector per method and seed, reduce it to per-user
