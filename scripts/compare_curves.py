@@ -50,6 +50,22 @@ def check_curve(run):
         raise ValueError("invalid validation RMSE")
 
 
+def best_checkpoint(run):
+    """Minimum validation error, breaking ties by CPU time then step."""
+    return min(run["curve"], key=lambda p: (p["rmse"], p["cpu_s"], p["step"]))
+
+
+def replay_profile(run, step):
+    """Truncate a fit without shifting the first retained Gibbs draw."""
+    replay = run["trial"].copy()
+    if run["method"] == "bayes":
+        burn = replay["iterations"] - replay["retained"]
+        replay.update(iterations=step, retained=step - burn)
+    else:
+        replay.update(epochs=step)
+    return replay
+
+
 def finalist(runs):
     """Select on seed 1 alone and read the same step from both other curves."""
     if sorted(run["seed"] for run in runs) != [1, 3, 7]:
@@ -60,21 +76,15 @@ def finalist(runs):
             raise ValueError("unmatched finalist profiles")
         check_curve(run)
     rows = first["curve"]
-    best = min(rows, key=lambda p: (p["rmse"], p["cpu_s"], p["step"]))
+    best = best_checkpoint(first)
     t = best["step"]
     fixed = [run["curve"][t - rows[0]["step"]] for run in others]
     errors = [p["rmse"] for p in fixed]
-    replay = first["trial"].copy()
-    if first["method"] == "bayes":
-        burn = replay["iterations"] - replay["retained"]
-        replay.update(iterations=t, retained=t - burn)
-    else:
-        replay.update(epochs=t)
     return dict(
         method=first["method"],
         step=t,
         boundary=t in (rows[0]["step"], rows[-1]["step"]),
-        replay=replay,
+        replay=replay_profile(first, t),
         selection_rmse=best["rmse"],
         validation_seeds=[3, 7],
         validation_rmse=errors,

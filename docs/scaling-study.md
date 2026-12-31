@@ -344,6 +344,24 @@ the leftover allowance. Re-evaluate the selected steps with common
 seeds 3 and 7. Do not select different steps on those seeds. Retain
 full validation traces for diagnostic comparisons. No test access.
 
+Run `python -m scripts.screen report` to check a ledger between
+attempts. It recomputes each start limit from earlier charges in
+that family. For starting allowance A seconds and total charged
+microseconds C, the next whole-second limit is
+⌊(1,000,000 A − C) / 1,000,000⌋ − 1. Only a success advances the
+index. Full attempts consume the search allowance even when an
+earlier checkpoint is selected. The reported remaining search time
+includes the reserved second stage.
+
+Each successful ledger record includes the SHA-256 of its full
+curve file. The report verifies those digests, the ordered trial
+definitions and the shared input, binary, revision and CPU fields.
+It returns a ledger digest, charged microseconds, completion status
+and the ranked replay profiles per family. Preserve the digest with
+the selection record. The digest detects changes relative to that
+record. A partial list remains exploratory even if it has a clear
+leader. The report reads no rating arrays.
+
 ### Checking a finalist's stopping step
 
 For a fixed candidate let t be the first minimum of (validation RMSE,
