@@ -73,7 +73,7 @@ the lowest mean validation RMSE among candidates completing the same
 finalist seeds, breaking ties by lower CPU time then frozen trial order.
 No early winner claim from an incomplete search.
 
-For a separate CB ablation hold rank, individual initialization, penalties,
+For a separate [CB ablation](math/cluster-control.md) hold rank, individual initialization, penalties,
 learning rates, shuffle and epoch fixed. Compare learned clusters with
 independently permuted user and item assignments preserving cluster sizes,
 and with alpha zero. At zero, changing clusters must leave the individual
