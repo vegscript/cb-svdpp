@@ -1,4 +1,4 @@
-"""One fresh-process, validation-only reference fit for the scaling study."""
+"""Profile a reference fit or record a validation trajectory in a fresh process."""
 
 import argparse
 import json
@@ -18,6 +18,16 @@ from recsys_lab.data.processed import load_ratings_data_from_manifest
 from recsys_lab.data.splitters import random_split_with_train_coverage
 from recsys_lab.metrics import mae, rmse
 from scripts.classic_study import BayesianTrial, Trial, design, fingerprint
+from scripts.stream_bayes import posterior_mean
+
+
+def split_identity(train, validation):
+    return dict(
+        train_rows=len(train),
+        validation_rows=len(validation),
+        train_hash=fingerprint(train.row_indices),
+        validation_hash=fingerprint(validation.row_indices),
+    )
 
 
 def profile(train, validation, trial, seed):
@@ -75,10 +85,7 @@ def profile(train, validation, trial, seed):
     return dict(
         trial=asdict(trial),
         seed=seed,
-        train_rows=len(train),
-        validation_rows=len(validation),
-        train_hash=fingerprint(train.row_indices),
-        validation_hash=fingerprint(validation.row_indices),
+        **split_identity(train, validation),
         prediction_hash=fingerprint(scores),
         validation_rmse=error,
         validation_mae=mae(validation.ratings, scores),
@@ -95,18 +102,75 @@ def profile(train, validation, trial, seed):
     )
 
 
+def trajectory(train, valid, trial, seed):
+    bayes = isinstance(trial, BayesianTrial)
+    if bayes:
+        import myfm  # noqa: F401  Exclude imports, as in the reference profiles.
+
+    curve = []
+    start_cpu = process_time()
+    start = perf_counter()
+
+    def elapsed():
+        return dict(
+            wall_s=perf_counter() - start,
+            cpu_s=process_time() - start_cpu,
+            peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+        )
+
+    def record(step, error, **diagnostics):
+        if not np.isfinite(error):
+            raise ValueError("nonfinite validation error")
+        curve.append(dict(step=step, rmse=error, **diagnostics, **elapsed()))
+
+    if bayes:
+        truth = valid.ratings
+
+        def observe(step, draw, raw):
+            scores = np.clip(raw, train.rating_min, train.rating_max)
+            record(step, rmse(truth, scores), draw_mean=float(draw.mean()), draw_rmse=rmse(truth, draw))
+
+        raw = posterior_mean(trial, train, valid, seed, observe=observe)
+        prediction = np.clip(raw, train.rating_min, train.rating_max)
+    else:
+        model = trial.model(train, seed)
+        model.fit(train, validation=valid, on_validation=record)
+        prediction = model.predict_dataset(valid)
+    finished = elapsed()
+    if not curve or rmse(valid.ratings, prediction) != curve[-1]["rmse"]:
+        raise ValueError("final score does not reproduce the validation curve")
+    return dict(
+        trial=asdict(trial),
+        seed=seed,
+        curve=curve,
+        prediction_hash=fingerprint(prediction),
+        **split_identity(train, valid),
+        **finished,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dataset", choices=["ml100k", "ml1m", "ml10m", "ml20m", "ml32m"])
     parser.add_argument("method", choices=["cb", "svd", "bayes"])
+    parser.add_argument("--curve", action="store_true", help="time each validation checkpoint")
+    parser.add_argument("--seed", type=int, choices=[1, 3, 7], default=1)
+    parser.add_argument("--overrides", type=json.loads, default={})
     args = parser.parse_args()
+    if not isinstance(args.overrides, dict) or (not args.curve and (args.overrides or args.seed != 1)):
+        parser.error("seed changes and JSON profile overrides require --curve")
     if len(os.sched_getaffinity(0)) != 1:
         parser.error("pin the reference process to one logical CPU")
     if subprocess.check_output(["git", "status", "--porcelain"]):
         parser.error("use a clean checkout for measurements")
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     profiles = json.loads(Path("configs/experiments/classic-confirmation.json").read_text())
-    trial = BayesianTrial() if args.method == "bayes" else Trial(**profiles[args.method])
+    if args.method == "bayes":
+        trial = BayesianTrial(**args.overrides)
+    else:
+        trial = Trial(**{**profiles[args.method], **args.overrides})
+        if (trial.alpha == 0) != (args.method == "svd") or trial.epochs < 1:
+            parser.error("inconsistent method, alpha or epoch count")
     split_seed = 1103 if args.dataset in ("ml100k", "ml1m") else 2909
     (manifest,) = Path("data/processed", args.dataset).glob("*_manifest.json")
     start = perf_counter()
@@ -116,7 +180,8 @@ def main():
         raise ValueError("dataset mismatch")
     split = random_split_with_train_coverage(data, seed=split_seed)
     partitioned = perf_counter()
-    result = profile(split.train, split.validation, trial, seed=1)
+    run = trajectory if args.curve else profile
+    result = run(split.train, split.validation, trial, seed=args.seed)
     result.update(
         method=args.method,
         dataset=data.name,

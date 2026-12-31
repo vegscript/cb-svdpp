@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from time import perf_counter
@@ -129,12 +130,15 @@ class CBSVDppRecommender:
         data: RatingsData,
         *,
         validation: RatingsData | None = None,
+        on_validation: Callable[[int, float], None] | None = None,
         checkpoint: Path | None = None,
         user_histories: UserHistoryIndex | None = None,
         user_cluster_histories: UserClusterCountIndex | None = None,
     ) -> "CBSVDppRecommender":
         self.is_fitted = False
         self._validate_contracts(data)
+        if on_validation is not None and validation is None:
+            raise ValueError("on_validation requires validation data")
         rng = np.random.default_rng(self.config.seed)
         # Historical runs shared one stream. New runs pair shuffles across ranks and cluster counts.
         cluster_rng = rng if self.config.legacy_rng else np.random.default_rng([self.config.seed, 1])
@@ -227,6 +231,8 @@ class CBSVDppRecommender:
                 self._mixed_item_factors_cache = None
                 predictions = self._score(validation.user_ids, validation.item_ids, clip=True)
                 self.validation_rmse.append(rmse(validation.ratings, predictions))
+                if on_validation is not None:
+                    on_validation(epoch + 1, self.validation_rmse[-1])
             if checkpoint is not None:
                 temporary = checkpoint.with_name(checkpoint.name + ".tmp")
                 with temporary.open("wb") as stream:

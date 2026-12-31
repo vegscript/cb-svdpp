@@ -45,3 +45,36 @@ def test_bayesian_prediction_is_the_mean_of_retained_biased_factor_models():
         BayesianTrial(iterations=2, retained=3).model(1)
     with pytest.raises(ValueError, match="prior"):
         BayesianTrial(beta_0=0).model(1)
+
+
+@pytest.mark.parametrize("kind", ["rating", "user", "bayes"])
+def test_trajectory_reproduces_untimed_fit_and_charges_validation(kind):
+    from scripts.profile_models import trajectory
+
+    _, data = toy(repeats=6)
+    train = data.subset(np.array([0, 2, 3, 5]), name="train")
+    valid = data.subset(np.array([1, 4]), name="validation")
+    if kind == "bayes":
+        pytest.importorskip("myfm")
+        trial = BayesianTrial(rank=3, iterations=10, retained=4)
+        steps = [7, 8, 9, 10]
+    else:
+        trial = Trial(rank=4, alpha=0, epochs=3, sgd_order=kind)
+        steps = [1, 2, 3]
+    baseline = profile(train, valid, trial, seed=3)
+    report = trajectory(train, valid, trial, seed=3)
+    for key in ("train_hash", "validation_hash", "prediction_hash", "trial", "seed"):
+        assert report[key] == baseline[key]
+    curve = report["curve"]
+    assert [row["step"] for row in curve] == steps
+    assert curve[-1]["rmse"] == baseline["validation_rmse"]
+    for field in ("wall_s", "cpu_s", "peak_rss_kib"):
+        values = [row[field] for row in curve] + [report[field]]
+        assert values[0] > 0 and values == sorted(values)
+    if kind == "bayes":
+        assert all(np.isfinite([row["draw_mean"], row["draw_rmse"]]).all() for row in curve)
+    else:
+        model = trial.model(train, 3)
+        with pytest.raises(ValueError, match="requires validation"):
+            model.fit(train, on_validation=lambda *args: None)
+        assert [row["rmse"] for row in curve] == model.fit(train, validation=valid).validation_rmse

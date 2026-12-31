@@ -202,3 +202,25 @@ does not measure peak training memory or remote bandwidth.
 
 The [implicit block derivation and checks](math/implicit-blocks.md) isolate
 rounding at a matched order before any change in the optimizer.
+
+## Time to validation quality
+
+Add `--curve` to the reference driver for an uninterrupted training
+trajectory. Each record gives cumulative wall and process CPU seconds
+through scoring, process peak RSS so far, step and clipped validation
+RMSE. The clock starts before model construction with the split resident.
+The outer totals include the final prediction check. For comparisons
+at a deadline use only fully scored records by that time. The last
+completed record is not necessarily the best. Training seeds for this
+driver are limited to 1, 3 and 7. A curve never evaluates held-out rows.
+
+For SGD each step is an epoch. To evaluate the alternative order append
+`--overrides '{"sgd_order":"user"}'` to a curve run. For Bayesian MF the
+first checkpoint is the first draw after burn-in. Each subsequent point
+averages all retained raw scores so far using the
+[streamed estimator](math/streaming-bayes.md). The step counts **all**
+iterations including burn-in. To replay a prefix at step t with burn-in
+B, use t iterations and t−B retained draws. The additional draw mean and
+raw draw RMSE describe the individual draw, separate from the cumulative
+predictor. Capture stdout from each process separately and preserve
+failures. Only complete JSON records can enter a comparison.
