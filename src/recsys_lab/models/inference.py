@@ -31,3 +31,28 @@ def build_user_context_cache(
     for user_id in range(n_users):
         cache[user_id] = np.asarray(build_user_context(user_id), dtype=np.float64)
     return cache
+
+
+def score_pairs(
+    users: np.ndarray,
+    items: np.ndarray,
+    mean: float,
+    user_bias: np.ndarray,
+    item_bias: np.ndarray,
+    contexts: np.ndarray,
+    factors: np.ndarray,
+) -> np.ndarray:
+    """Bound each gathered factor block to 1 MiB while preserving NumPy's row reductions."""
+    block = max(1, (1 << 20) // (contexts.shape[1] * contexts.itemsize))
+    scores = np.empty(len(users), np.float64)
+    for start in range(0, len(users), block):
+        u, i = users[start : start + block], items[start : start + block]
+        products = contexts[u]
+        products *= factors[i]
+        scores[start : start + block] = (
+            mean
+            + user_bias[u].astype(contexts.dtype, copy=False)
+            + item_bias[i].astype(contexts.dtype, copy=False)
+            + products.sum(axis=1)
+        )
+    return scores

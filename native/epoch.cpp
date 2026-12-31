@@ -1,6 +1,10 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
 
+#if defined(__AVX2__)
+#include <immintrin.h>
+#endif
+#include <type_traits>
 #include <cmath>
 #include <cstdint>
 #include <stdexcept>
@@ -78,8 +82,21 @@ void epoch(nb::handle model, Array<const Offset> order, Array<const Id> users,
 
     nb::gil_scoped_release release;
     std::vector<T> z(k), v(k);
+    // Widen four independent coordinates, rounding back to T at exactly the scalar boundaries.
+    std::vector<double> step(k);
     auto add = [&](const T* row, double weight) {
-        for (size_t d = 0; d < k; ++d) z[d] += weight * row[d];
+        size_t d = 0;
+#if defined(__AVX2__)
+        if constexpr (std::is_same_v<T, float>) {
+            auto w = _mm256_set1_pd(weight);
+            for (; d + 4 <= k; d += 4) {
+                auto src = _mm256_cvtps_pd(_mm_loadu_ps(row + d));
+                auto acc = _mm256_cvtps_pd(_mm_loadu_ps(z.data() + d));
+                _mm_storeu_ps(z.data() + d, _mm256_cvtpd_ps(_mm256_add_pd(acc, _mm256_mul_pd(w, src))));
+            }
+        }
+#endif
+        for (; d < k; ++d) z[d] += weight * row[d];
     };
     auto update = [&](T* row, const T* direction, double scale, double penalty) {
         for (size_t d = 0; d < k; ++d)
@@ -110,7 +127,23 @@ void epoch(nb::handle model, Array<const Offset> order, Array<const Id> users,
         update(&pc(x, 0), v.data(), e * a, lpc);
         update(&q(i, 0), z.data(), e * b, lq);
         update(&qc(w, 0), z.data(), e * a, lqc);
-        for (Offset m = h(u); m < h(u + 1); ++m) update(&y(j(m), 0), v.data(), e * n * b, ly);
+        // The data gradient is identical for every distinct item in this history.
+        for (size_t d = 0; d < k; ++d) step[d] = (e * n * b) * v[d];
+        for (Offset m = h(u); m < h(u + 1); ++m) {
+            T* row = &y(j(m), 0);
+            size_t d = 0;
+#if defined(__AVX2__)
+            if constexpr (std::is_same_v<T, float>) {
+                auto rate = _mm256_set1_pd(lr), reg = _mm256_set1_pd(ly);
+                for (; d + 4 <= k; d += 4) {
+                    auto x = _mm256_cvtps_pd(_mm_loadu_ps(row + d));
+                    auto grad = _mm256_sub_pd(_mm256_loadu_pd(step.data() + d), _mm256_mul_pd(reg, x));
+                    _mm_storeu_ps(row + d, _mm256_cvtpd_ps(_mm256_add_pd(x, _mm256_mul_pd(rate, grad))));
+                }
+            }
+#endif
+            for (; d < k; ++d) row[d] += lr * (step[d] - ly * row[d]);
+        }
         for (Offset m = g(u); m < g(u + 1); ++m)
             update(&yc(c(m), 0), v.data(), e * n * a * count(m), lyc);
     }

@@ -231,30 +231,25 @@ def random_split_with_train_coverage(
     train_end = int(n_rows * train_ratio)
     validation_end = train_end + int(n_rows * validation_ratio)
 
-    train_idx = list(permutation[:train_end])
-    validation_idx = list(permutation[train_end:validation_end])
-    test_idx = list(permutation[validation_end:])
-
-    train_user_set = set(int(data.user_ids[idx]) for idx in train_idx)
-    train_item_set = set(int(data.item_ids[idx]) for idx in train_idx)
-
-    remainder = validation_idx + test_idx
-    kept_remainder: list[int] = []
-
-    for idx in remainder:
-        user_id = int(data.user_ids[idx])
-        item_id = int(data.item_ids[idx])
-        if user_id not in train_user_set or item_id not in train_item_set:
-            train_idx.append(int(idx))
-            train_user_set.add(user_id)
-            train_item_set.add(item_id)
-        else:
-            kept_remainder.append(int(idx))
-
-    original_val_target = len(validation_idx)
-    new_validation_idx = np.asarray(kept_remainder[:original_val_target], dtype=np.int64)
-    new_test_idx = np.asarray(kept_remainder[original_val_target:], dtype=np.int64)
-    new_train_idx = np.asarray(train_idx, dtype=np.int64)
+    # Only IDs absent from the initial training prefix can cause a promotion.
+    # Replay those rows in order because one promotion can cover both endpoints.
+    prefix, tail = permutation[:train_end], permutation[train_end:]
+    users, items = data.user_ids, data.item_ids
+    seen_u, seen_i = np.zeros(data.n_users, bool), np.zeros(data.n_items, bool)
+    for start in range(0, train_end, 1 << 18):
+        block = prefix[start : start + (1 << 18)]
+        seen_u[users[block]] = True
+        seen_i[items[block]] = True
+    promote = ~(seen_u[users[tail]] & seen_i[items[tail]])
+    for position in np.flatnonzero(promote):
+        row = tail[position]
+        u, i = users[row], items[row]
+        promote[position] = not (seen_u[u] and seen_i[i])
+        seen_u[u] = seen_i[i] = True
+    new_train_idx = np.concatenate((prefix, tail[promote]))
+    kept = tail[~promote]
+    target = validation_end - train_end
+    new_validation_idx, new_test_idx = kept[:target], kept[target:]
 
     return RatingsSplit(
         train=data.subset(new_train_idx, name=f"{data.name}:train"),

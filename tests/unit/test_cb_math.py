@@ -182,3 +182,19 @@ def test_checkpoint_replays_exact_order_and_rejects_other_data(tmp_path, monkeyp
     assert model.validation_rmse == curve
     for name in expected:
         np.testing.assert_array_equal(getattr(model, name), expected[name])
+
+
+@pytest.mark.parametrize("rank", [4, 7, 32, 96, 97])
+def test_float32_matches_reference_through_vector_boundaries(rank, monkeypatch):
+    from dataclasses import replace
+
+    from tests.support.cb_reference import reference_epoch
+
+    model, data = toy(dtype="float32", repeats=5)
+    model.config = replace(model.config, latent_dim=rank)
+    model.fit(data)
+    params = {name: getattr(model, name).copy() for name in model._shapes()}
+    monkeypatch.setattr(cb_svdpp, "_epoch", reference_epoch)
+    model.fit(data)
+    for name in params:
+        np.testing.assert_allclose(getattr(model, name), params[name], atol=2e-7, rtol=2e-6)

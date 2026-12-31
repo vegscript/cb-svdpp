@@ -19,7 +19,7 @@ from recsys_lab.data.histories import (
 )
 from recsys_lab.data.processed import RatingsData
 from recsys_lab.metrics import rmse
-from recsys_lab.models.inference import build_user_context_cache
+from recsys_lab.models.inference import build_user_context_cache, score_pairs
 
 
 def _ids(values: np.ndarray, limit: int) -> np.ndarray:
@@ -439,18 +439,18 @@ class CBSVDppRecommender:
         items = _ids(item_ids, len(self.item_clusters))
         if users.shape != items.shape:
             raise ValueError("expected paired user and item IDs")
-        contexts = self._ensure_user_context_cache()[users]
-        mixed_item_factors = self._ensure_mixed_item_factors_cache()[items]
-
-        predictions = (
-            self.global_mean
-            + self.user_bias[users].astype(np.float64, copy=False)
-            + self.item_bias[items].astype(np.float64, copy=False)
-            + np.sum(contexts * mixed_item_factors, axis=1)
+        predictions = score_pairs(
+            users,
+            items,
+            self.global_mean,
+            self.user_bias,
+            self.item_bias,
+            self._ensure_user_context_cache(),
+            self._ensure_mixed_item_factors_cache(),
         )
         if clip:
-            predictions = np.clip(predictions, self.rating_min, self.rating_max)
-        return np.asarray(predictions, dtype=np.float64)
+            np.clip(predictions, self.rating_min, self.rating_max, out=predictions)
+        return predictions
 
     def predict_dataset(self, data: RatingsData, *, clip: bool = True) -> np.ndarray:
         return self.predict_many(data.user_ids, data.item_ids, clip=clip)

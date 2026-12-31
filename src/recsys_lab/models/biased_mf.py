@@ -6,6 +6,7 @@ from time import perf_counter
 import numpy as np
 
 from recsys_lab.data.processed import RatingsData
+from recsys_lab.models.inference import score_pairs
 from recsys_lab.models.kernels import train_biased_mf_epoch_numba
 
 
@@ -172,17 +173,15 @@ class BiasedMFRecommender:
         if self.user_bias is None or self.item_bias is None or self.user_factors is None or self.item_factors is None:
             raise RuntimeError("model parameters are not initialized")
 
-        users = np.asarray(user_ids, dtype=np.int64)
-        items = np.asarray(item_ids, dtype=np.int64)
-        predictions = (
-            self.global_mean
-            + self.user_bias[users]
-            + self.item_bias[items]
-            + np.sum(self.user_factors[users] * self.item_factors[items], axis=1)
+        users, items = np.asarray(user_ids), np.asarray(item_ids)
+        if users.shape != items.shape or users.ndim != 1:
+            raise ValueError("expected paired user and item IDs")
+        predictions = score_pairs(
+            users, items, self.global_mean, self.user_bias, self.item_bias, self.user_factors, self.item_factors
         )
         if clip:
-            predictions = np.clip(predictions, self.rating_min, self.rating_max)
-        return np.asarray(predictions, dtype=np.float64)
+            np.clip(predictions, self.rating_min, self.rating_max, out=predictions)
+        return predictions
 
     def predict_dataset(self, data: RatingsData, *, clip: bool = True) -> np.ndarray:
         return self.predict_many(data.user_ids, data.item_ids, clip=clip)

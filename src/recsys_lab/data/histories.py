@@ -124,26 +124,32 @@ def build_user_history_index(
     if len(data) == 0:
         raise ValueError("cannot build user histories from empty ratings data")
 
-    if data.row_indices is None:
-        selected_user_ids = data.base_user_ids
-        selected_item_ids = data.base_item_ids
-    else:
-        selected_user_ids = data.base_user_ids[data.row_indices]
-        selected_item_ids = data.base_item_ids[data.row_indices]
-
-    order = np.lexsort((selected_item_ids.astype(np.int64), selected_user_ids.astype(np.int64)))
-    sorted_users = selected_user_ids[order]
-    sorted_items = selected_item_ids[order]
-
-    is_new_pair = np.ones(sorted_users.shape[0], dtype=bool)
-    is_new_pair[1:] = (sorted_users[1:] != sorted_users[:-1]) | (sorted_items[1:] != sorted_items[:-1])
-
-    unique_users = sorted_users[is_new_pair].astype(np.int32, copy=False)
-    unique_items = sorted_items[is_new_pair].astype(np.int32, copy=False)
-
-    counts = np.bincount(unique_users, minlength=data.n_users).astype(np.int32, copy=False)
-    indptr = np.zeros(data.n_users + 1, dtype=np.int64)
-    indptr[1:] = np.cumsum(counts, dtype=np.int64)
+    # An unsigned 64-bit key orders nonnegative (user, item) IDs lexicographically.
+    # Sorting it in place avoids an int64 permutation and two reordered columns.
+    pairs = np.empty(len(data), dtype=np.uint64)
+    for start in range(0, len(data), 1 << 18):
+        block = slice(start, start + (1 << 18))
+        rows = block if data.row_indices is None else data.row_indices[block]
+        users, items = data.base_user_ids[rows], data.base_item_ids[rows]
+        if (
+            users.dtype.kind not in "iu"
+            or items.dtype.kind not in "iu"
+            or users.min() < 0
+            or users.max() >= min(data.n_users, 2**31)
+            or items.min() < 0
+            or items.max() >= min(data.n_items, 2**31)
+        ):
+            raise ValueError("history IDs outside int32 tables")
+        pairs[block] = users
+        pairs[block] <<= 32
+        pairs[block] |= items.astype(np.uint64, copy=False)
+    pairs.sort()
+    if np.any(pairs[1:] == pairs[:-1]):
+        pairs = pairs[np.r_[True, pairs[1:] != pairs[:-1]]]
+    boundaries = np.arange(data.n_users + 1, dtype=np.uint64) << 32
+    indptr = np.searchsorted(pairs, boundaries).astype(np.int64, copy=False)
+    counts = np.diff(indptr).astype(np.int32)
+    unique_items = pairs.astype(np.int32)
 
     norms = np.zeros(data.n_users, dtype=np.dtype(dtype))
     nonzero = counts > 0
