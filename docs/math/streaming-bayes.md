@@ -302,3 +302,68 @@ and apply the same stability thresholds to the last doubling. Use
 command and pass `--prefixes 192 256 512 1024` to the diagnostic.
 Keep the 1M search list fixed regardless of this outcome. Use only
 training and validation for this local procedural check.
+
+### Burn-in and length observations
+
+At `5da248b` all 192 overlapping draw means and draw RMSEs per seed
+matched the earlier chains exactly. The new fits used a total of
+385.21 CPU seconds through final validation on U300 CPU 1.
+Peak process RSS was 262.74 MiB. The first row below is the original
+B=64 reference at `40a546e`. All other rows use B=128.
+
+| Sweeps | Retained | Seed 1 | Seed 3 | Seed 7 | Mean RMSE | Seed SD |
+|---:|---:|---:|---:|---:|---:|---:|
+| 320 | 256 | 0.908112 | 0.908757 | 0.909971 | 0.908947 | 0.000944 |
+| 320 | 192 | 0.909739 | 0.910162 | 0.911539 | 0.910480 | 0.000941 |
+| 384 | 256 | 0.908266 | 0.908912 | 0.910329 | 0.909169 | 0.001055 |
+| 640 | 512 | 0.905216 | 0.907016 | 0.907251 | 0.906494 | 0.001113 |
+| 1152 | 1024 | 0.905531 | 0.906134 | 0.905854 | 0.905840 | 0.000302 |
+
+| Trace | Retained | R-hat | Bulk ESS | Mean ESS | MCSE |
+|---|---:|---:|---:|---:|---:|
+| Draw mean | 192 | 1.0044 | 283.2 | 275.5 | 0.000378 |
+| Draw mean | 256 | 0.9998 | 359.5 | 351.9 | 0.000337 |
+| Draw mean | 512 | 1.0148 | 419.0 | 416.6 | 0.000319 |
+| Draw mean | 1024 | 1.0025 | 769.5 | 767.0 | 0.000234 |
+| Draw RMSE | 192 | 1.0090 | 186.1 | 185.8 | 0.000459 |
+| Draw RMSE | 256 | 1.0017 | 251.5 | 250.9 | 0.000395 |
+| Draw RMSE | 512 | 1.0216 | 232.8 | 228.0 | 0.000412 |
+| Draw RMSE | 1024 | 1.0021 | 553.6 | 554.5 | 0.000269 |
+
+Dropping 64 more draws increased RMSE for all three seeds. The mean
+increase was 0.001533 at 320 total sweeps and 0.000222 at 256 retained
+draws. At B=128 the last doubling changed the three RMSEs by +0.000315,
+−0.000882 and −0.001396, averaging −0.000655. Both traces pass all
+three diagnostic thresholds at 1,024 retained draws and the mean
+change passes the 0.001 rule. Neither trace passed every threshold
+at 512. The 1,024 result describes stability of two scalar summaries
+on this split. It establishes neither convergence of every parameter
+nor a winner at equal cost.
+
+An independent check used sorted insertion positions for average ranks,
+the standard library inverse normal and direct lagged products in place
+of FFTs. All 32 reported diagnostic values agreed at relative tolerance
+1e−11 and absolute tolerance 1e−12 before rounding.
+
+## Alternative storage for paired features
+
+Consider replacing the training CSR matrix with two myFM 0.4.0
+relation blocks. Each maps the ordered training IDs to rows of an
+identity matrix of size U or I. Expanding the blocks gives exactly
+[e_u, e_i] at every row, including repeated pairs. With user columns
+first and unchanged grouping, the predictor and Gaussian likelihood
+as functions of the parameters are identical. This argument makes
+no claim about floating-point accumulation or random draws inside
+the two samplers.
+
+Compare both representations on the eight-row shared-history fixture
+at rank 3 and on 100K split 1103 at rank 32, seeds 1, 3 and 7, default
+priors. Require identical expanded design arrays. Check every draw
+of eight sweeps against the ordinary CSR fit, using the same validation
+CSR to score both. Require maximum absolute differences in parameters,
+raw scores and clipped prefix RMSE at most 1e−10. Compare each draw's
+scores separately with the explicit biased dot product. If this
+fails, retain CSR and stop the substitution experiment. If it passes,
+repeat the score check over a 128-sweep chain with 64 discarded draws
+before considering paired performance measurements. Short-chain
+agreement cannot certify equivalence of long trajectories.
