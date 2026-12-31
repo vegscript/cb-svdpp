@@ -4,6 +4,7 @@
 #if defined(__AVX2__)
 #include <immintrin.h>
 #endif
+#include <algorithm>
 #include <type_traits>
 #include <cmath>
 #include <cstdint>
@@ -43,8 +44,46 @@ void check_history(const Array<const Offset>& ptr, const Array<const Id>& ids,
     check_ids(ids, items);
 }
 
+// Within one consecutive user run, every touched row follows the same
+// affine map, with a row-specific integer multiplier on its translation.
+// See docs/math/implicit-blocks.md.
+struct ImplicitBlock {
+    std::vector<double> sum, shift;
+    double mass = 0, scale = 1;
+
+    explicit ImplicitBlock(size_t k) : sum(k), shift(k) {}
+
+    void reset() {
+        std::fill(sum.begin(), sum.end(), 0);
+        std::fill(shift.begin(), shift.end(), 0);
+        mass = 0;
+        scale = 1;
+    }
+
+    template <class T>
+    void include(const T* row, double m) {
+        mass += m * m;
+        for (size_t d = 0; d < sum.size(); ++d) sum[d] += m * row[d];
+    }
+
+    template <class T>
+    void advance(const T* direction, double weight, double decay) {
+        scale *= decay;
+        for (size_t d = 0; d < sum.size(); ++d) {
+            const double change = weight * direction[d];
+            sum[d] = decay * sum[d] + mass * change;
+            shift[d] = decay * shift[d] + change;
+        }
+    }
+
+    template <class T>
+    void flush(T* row, double m) const {
+        for (size_t d = 0; d < sum.size(); ++d) row[d] = scale * row[d] + m * shift[d];
+    }
+};
+
 // One rating at a time. Both mixed vectors are snapshots of the pre-update state.
-template <class T>
+template <class T, bool blocked = false>
 void epoch(nb::handle model, Array<const Offset> order, Array<const Id> users,
            Array<const Id> items, Array<const T> ratings) {
     auto history = model.attr("user_histories");
@@ -83,7 +122,8 @@ void epoch(nb::handle model, Array<const Offset> order, Array<const Id> users,
     nb::gil_scoped_release release;
     std::vector<T> z(k), v(k);
     // Widen four independent coordinates, rounding back to T at exactly the scalar boundaries.
-    std::vector<double> step(k);
+    std::vector<double> step(blocked ? 0 : k);
+    ImplicitBlock individual(blocked ? k : 0), clustered(blocked ? k : 0);
     auto add = [&](const T* row, double weight) {
         size_t d = 0;
 #if defined(__AVX2__)
@@ -103,6 +143,7 @@ void epoch(nb::handle model, Array<const Offset> order, Array<const Id> users,
             row[d] += lr * (scale * direction[d] - penalty * row[d]);
     };
 
+    size_t end = 0;
     for (size_t t = 0; t < order.size(); ++t) {
         const size_t r = order(t);
         require(r < ratings.size(), "rating index out of bounds");
@@ -114,8 +155,22 @@ void epoch(nb::handle model, Array<const Offset> order, Array<const Id> users,
             v[d] = b * q(i, d) + a * qc(w, d);
             z[d] = b * p(u, d) + a * pc(x, d);
         }
-        for (Offset m = h(u); m < h(u + 1); ++m) add(&y(j(m), 0), n * b);
-        for (Offset m = g(u); m < g(u + 1); ++m) add(&yc(c(m), 0), n * a * count(m));
+        if constexpr (blocked) {
+            if (t == end) {
+                ++end;
+                while (end < order.size() && size_t(order(end)) < ratings.size() &&
+                       size_t(users(order(end))) == u) ++end;
+                individual.reset();
+                clustered.reset();
+                for (Offset m = h(u); m < h(u + 1); ++m) individual.include(&y(j(m), 0), 1);
+                for (Offset m = g(u); m < g(u + 1); ++m) clustered.include(&yc(c(m), 0), count(m));
+            }
+            for (size_t d = 0; d < k; ++d)
+                z[d] += n * (b * individual.sum[d] + a * clustered.sum[d]);
+        } else {
+            for (Offset m = h(u); m < h(u + 1); ++m) add(&y(j(m), 0), n * b);
+            for (Offset m = g(u); m < g(u + 1); ++m) add(&yc(c(m), 0), n * a * count(m));
+        }
 
         double prediction = mean + bu(u) + bi(i);
         for (size_t d = 0; d < k; ++d) prediction += v[d] * z[d];
@@ -127,6 +182,15 @@ void epoch(nb::handle model, Array<const Offset> order, Array<const Id> users,
         update(&pc(x, 0), v.data(), e * a, lpc);
         update(&q(i, 0), z.data(), e * b, lq);
         update(&qc(w, 0), z.data(), e * a, lqc);
+        if constexpr (blocked) {
+            individual.advance(v.data(), lr * e * n * b, 1 - lr * ly);
+            clustered.advance(v.data(), lr * e * n * a, 1 - lr * lyc);
+            if (t + 1 == end) {
+                for (Offset m = h(u); m < h(u + 1); ++m) individual.flush(&y(j(m), 0), 1);
+                for (Offset m = g(u); m < g(u + 1); ++m) clustered.flush(&yc(c(m), 0), count(m));
+            }
+            continue;
+        }
         // The data gradient is identical for every distinct item in this history.
         for (size_t d = 0; d < k; ++d) step[d] = (e * n * b) * v[d];
         for (Offset m = h(u); m < h(u + 1); ++m) {
@@ -151,10 +215,12 @@ void epoch(nb::handle model, Array<const Offset> order, Array<const Id> users,
 } // namespace
 
 NB_MODULE(_native, m) {
-    auto bind = [&](auto fn) {
-        m.def("epoch", fn, nb::arg("model"), nb::arg("order").noconvert(),
+    auto bind = [&](const char* name, auto fn) {
+        m.def(name, fn, nb::arg("model"), nb::arg("order").noconvert(),
               nb::arg("users").noconvert(), nb::arg("items").noconvert(), nb::arg("ratings").noconvert());
     };
-    bind(&epoch<float>);
-    bind(&epoch<double>);
+    bind("epoch", &epoch<float>);
+    bind("epoch", &epoch<double>);
+    bind("block_epoch", &epoch<float, true>);
+    bind("block_epoch", &epoch<double, true>);
 }

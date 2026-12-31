@@ -199,3 +199,6 @@ arrays and the ordered training and validation hashes at split 1103.
 All agreed. On 20M the portable input occupied 240,004,373 bytes including
 headers and the formatted manifest. This checks transport locally. It
 does not measure peak training memory or remote bandwidth.
+
+The [implicit block derivation and checks](math/implicit-blocks.md) isolate
+rounding at a matched order before any change in the optimizer.

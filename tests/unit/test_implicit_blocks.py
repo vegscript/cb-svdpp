@@ -1,0 +1,77 @@
+"""Fixed-order checks against direct SGD and a separate per-rating gradient."""
+
+from copy import deepcopy
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from recsys_lab import _native
+from recsys_lab.data.processed import RatingsData
+from recsys_lab.models.cb_svdpp import CBSVDppConfig, CBSVDppRecommender
+from tests.support.cb_reference import reference_epoch
+
+
+def fixture_model(alpha, dtype, rank, penalty):
+    # User 0 has multiplicities 3 and 1, despite rating item 0 twice.
+    # User 1 modifies shared rows before user 0 returns. User 2 is cold.
+    data = RatingsData(
+        user_ids=np.array([0, 0, 0, 0, 1, 1, 1, 0], np.int32),
+        item_ids=np.array([0, 1, 2, 3, 0, 4, 3, 0], np.int32),
+        ratings=np.array([2, 5, 1, 3, 2, 5, 1, 4], dtype=dtype),
+        n_users=3,
+        n_items=6,
+        name="shared",
+        rating_min=1,
+        rating_max=5,
+        source_manifest_path=Path("fixture.json"),
+    )
+    model = CBSVDppRecommender(
+        CBSVDppConfig(
+            latent_dim=rank,
+            epochs=0,
+            seed=3,
+            alpha=alpha,
+            dtype=dtype,
+            learning_rate=0.01,
+            lambda_y=0.0005,
+            lambda_yC=penalty,
+        ),
+        user_clusters=np.array([0, 0, 1]),
+        item_clusters=np.array([0, 0, 0, 1, 1, 2]),
+        n_user_clusters=2,
+        n_item_clusters=3,
+    )
+    return model.fit(data), data
+
+
+@pytest.mark.parametrize("alpha", [0.0, 0.08, 1.0])
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+@pytest.mark.parametrize("rank, penalty", [(7, 0.03), (96, 100.0)])  # Includes zero shrinkage factor.
+def test_block_epoch(alpha, dtype, rank, penalty):
+    initial, data = fixture_model(alpha, dtype, rank, penalty)
+    args = data.training_row_indices(), data.user_ids, data.item_ids, data.ratings
+    actual = deepcopy(initial)
+    _native.block_epoch(actual, *args)
+    actual._check_parameters()
+    atol, rtol = (2e-6, 2e-5) if dtype == "float32" else (2e-12, 2e-12)
+    for kernel in [_native.epoch, reference_epoch] if dtype == "float64" else [_native.epoch]:
+        expected = deepcopy(initial)
+        kernel(expected, *args)
+        for name in actual._shapes():
+            np.testing.assert_allclose(getattr(actual, name), getattr(expected, name), atol=atol, rtol=rtol)
+        np.testing.assert_allclose(
+            actual.predict_dataset(data, clip=False), expected.predict_dataset(data, clip=False), atol=atol, rtol=rtol
+        )
+
+
+def test_block_lookahead_checks_bounds():
+    model, data = fixture_model(0.08, "float64", 7, 0.03)
+    args = data.user_ids, data.item_ids, data.ratings
+    initial = deepcopy(model)
+    _native.block_epoch(model, np.empty(0, np.int64), *args)
+    for name in model._shapes():
+        np.testing.assert_array_equal(getattr(model, name), getattr(initial, name))
+    for bad in (-1, len(data)):
+        with pytest.raises(ValueError, match="rating index"):
+            _native.block_epoch(model, np.array([0, bad], np.int64), *args)

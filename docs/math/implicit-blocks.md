@@ -57,3 +57,28 @@ fixture tolerances, not bounds on long trajectories. For one matched
 MovieLens 100K epoch require finite parameters, maximum absolute raw
 validation prediction error below 0.001 and absolute RMSE difference
 below 0.00001. Report failures before revising any criterion.
+
+## Fixed-order check
+
+Run `python -m pytest -q tests/unit/test_implicit_blocks.py` and
+`python -m scripts.check_blocks` after preparing MovieLens 100K. The
+fixture compares all eight arrays and raw scores with direct SGD. For
+float64 it also evaluates a separate per-rating gradient from the original
+items. It covers shared rows, a cold user and a zero shrinkage factor.
+
+On the Intel U300 native build, use split 1103, seed 1 and the original
+rank-96 profiles with float32 tables. Shuffle the training rows with
+NumPy seed sequence [1, 2], then stably group by user ID for **both**
+kernels. The ordered index SHA-256 was
+`95b86289bd513da7a6cc05feaed3a0154f28af2fb51535a7e2dac70c9abc0f68`.
+All parameters remained finite. The table gives absolute differences
+after one epoch on 80,020 training and 10,000 validation ratings.
+
+| Profile | Largest parameter difference | Largest raw score difference | Clipped RMSE difference |
+|---|---:|---:|---:|
+| SVD++ | 8.345e−7 | 1.300e−7 | 8.506e−11 |
+| CB-SVD++ | 6.557e−7 | 1.447e−7 | 1.754e−10 |
+
+Both checks pass. This isolates rounding for the chosen order. It does
+not establish a speedup or measure the effect of replacing random rating
+order with user blocks. The default trainer still uses direct SGD.
