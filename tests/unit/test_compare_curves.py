@@ -81,3 +81,41 @@ def test_mismatched_trials_are_rejected(change):
         runs["control"]["trial"]["sgd_order"] = "user"
     with pytest.raises(ValueError):
         compare(runs, "control")
+
+
+@pytest.mark.parametrize("kind", ["control", "sampler"])
+def test_fixed_step_ignores_favorable_later_seed_minima(kind):
+    from scripts.compare_curves import finalist
+
+    runs = [dict(fixture()[kind], seed=seed, myfm="0.4.0" if kind == "sampler" else None) for seed in [7, 1, 3]]
+    if kind == "sampler":
+        runs[1]["curve"][1]["rmse"] = 0.8
+    for run in (runs[0], runs[2]):
+        run["curve"][0]["rmse"] = 0.1
+        for row in run["curve"][1:]:
+            row["rmse"] = run["seed"] / 10
+    chosen = finalist(runs)
+    assert chosen["step"] == (3 if kind == "control" else 11)
+    assert not chosen["boundary"]
+    assert chosen["validation_rmse"] == [0.3, 0.7]
+    assert chosen["mean_rmse"] == 0.5
+    assert chosen["seed_sd"] == pytest.approx(np.sqrt(0.08))
+    assert chosen["cpu_s"] == (120 if kind == "control" else 80)
+    if kind == "sampler":
+        assert chosen["replay"] == dict(iterations=11, retained=2)
+        assert runs[1]["trial"]["iterations"] == 12
+    else:
+        assert chosen["replay"]["epochs"] == 3
+    runs[1]["curve"][0]["rmse"] = chosen["selection_rmse"]
+    assert finalist(runs)["boundary"]
+
+
+def test_finalist_rejects_duplicate_seeds_and_profile_or_input_changes():
+    from scripts.compare_curves import finalist
+
+    runs = [dict(fixture()["sampler"], seed=seed, myfm="0.4.0") for seed in [1, 3, 7]]
+    for change in (dict(seed=3), dict(myfm="other"), dict(validation_hash="wrong"), dict(trial={"rank": 4})):
+        with pytest.raises(ValueError):
+            finalist([*runs[:2], {**runs[2], **change}])
+    with pytest.raises(ValueError):
+        finalist(runs[:-1])

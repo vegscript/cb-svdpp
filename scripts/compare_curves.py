@@ -4,9 +4,11 @@ import argparse
 import json
 from math import isfinite
 from pathlib import Path
+from statistics import mean, stdev
 
 from scripts.classic_study import Trial
 
+MATCH = ("dataset", "split_seed", "train_hash", "validation_hash", "input_hashes", "revision", "extension", "cpu")
 BUDGETS = (60, 600, 3600, 21600, 86400)
 
 
@@ -48,14 +50,47 @@ def check_curve(run):
         raise ValueError("invalid validation RMSE")
 
 
+def finalist(runs):
+    """Select on seed 1 alone and read the same step from both other curves."""
+    if sorted(run["seed"] for run in runs) != [1, 3, 7]:
+        raise ValueError("expected exactly one run each for seeds 1, 3 and 7")
+    first, *others = sorted(runs, key=lambda run: run["seed"])
+    for run in runs:
+        if any(run[key] != first[key] for key in MATCH + ("method", "trial", "myfm")):
+            raise ValueError("unmatched finalist profiles")
+        check_curve(run)
+    rows = first["curve"]
+    best = min(rows, key=lambda p: (p["rmse"], p["cpu_s"], p["step"]))
+    t = best["step"]
+    fixed = [run["curve"][t - rows[0]["step"]] for run in others]
+    errors = [p["rmse"] for p in fixed]
+    replay = first["trial"].copy()
+    if first["method"] == "bayes":
+        burn = replay["iterations"] - replay["retained"]
+        replay.update(iterations=t, retained=t - burn)
+    else:
+        replay.update(epochs=t)
+    return dict(
+        method=first["method"],
+        step=t,
+        boundary=t in (rows[0]["step"], rows[-1]["step"]),
+        replay=replay,
+        selection_rmse=best["rmse"],
+        validation_seeds=[3, 7],
+        validation_rmse=errors,
+        mean_rmse=mean(errors),
+        seed_sd=stdev(errors),
+        cpu_s=sum(p["cpu_s"] for p in fixed),
+    )
+
+
 def compare(runs, control):
     base = runs[control]
     profiles = json.loads(Path("configs/experiments/classic-confirmation.json").read_text())
     if base["method"] != "svd" or base["seed"] != 1 or Trial(**base["trial"]) != Trial(**profiles["svd"]):
         raise ValueError("expected the frozen seed-1 SVD++ control")
-    keys = ("dataset", "split_seed", "train_hash", "validation_hash", "input_hashes", "revision", "extension", "cpu")
     for run in runs.values():
-        if any(run[key] != base[key] for key in keys) or run["seed"] != 1:
+        if any(run[key] != base[key] for key in MATCH) or run["seed"] != 1:
             raise ValueError("unmatched validation runs")
         check_curve(run)
     target = base["curve"][-1]["rmse"]
@@ -78,11 +113,16 @@ def compare(runs, control):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--finalist", action="store_true", help="evaluate matching curves for seeds 1, 3 and 7")
     parser.add_argument("control", type=Path)
     parser.add_argument("others", nargs="+", type=Path)
     args = parser.parse_args()
     files = [args.control, *args.others]
-    if len({file.stem for file in files}) != len(files):
+    if not args.finalist and len({file.stem for file in files}) != len(files):
         parser.error("use distinct filenames for each trajectory")
-    reports = {file.stem: json.loads(file.read_text()) for file in files}
-    print(json.dumps(compare(reports, args.control.stem), allow_nan=False, indent=2))
+    reports = [json.loads(file.read_text()) for file in files]
+    if args.finalist:
+        result = finalist(reports)
+    else:
+        result = compare({p.stem: r for p, r in zip(files, reports, strict=True)}, args.control.stem)
+    print(json.dumps(result, allow_nan=False, indent=2))
