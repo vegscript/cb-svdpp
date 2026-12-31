@@ -13,6 +13,7 @@ from recsys_lab._native import block_epoch as _block_epoch
 from recsys_lab._native import contexts as _contexts
 from recsys_lab._native import epoch as _epoch
 from recsys_lab._native import group_order as _group_order
+from recsys_lab._native import score_pairs as _score_pairs
 from recsys_lab.data.histories import (
     UserClusterCountIndex,
     UserHistoryIndex,
@@ -464,7 +465,10 @@ class CBSVDppRecommender:
         items = _ids(item_ids, len(self.item_clusters))
         if users.shape != items.shape:
             raise ValueError("expected paired user and item IDs")
-        predictions = score_pairs(
+        # Match the NumPy reduction tree at the supported study ranks.
+        rank = self.user_factors.shape[1]
+        score = _score_pairs if 0 < rank <= 256 and rank % 8 == 0 else score_pairs
+        predictions = score(
             users,
             items,
             self.global_mean,

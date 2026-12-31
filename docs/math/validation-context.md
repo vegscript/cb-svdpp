@@ -93,3 +93,22 @@ both caches and paired IDs resident. Include result allocation and
 native bounds checks. Exclude clipping, input preparation and hashing.
 Require the same raw validation hashes as `6adbf03` and the same
 paired timing thresholds for both releases.
+
+### Paired scoring measurements
+
+Run `python -m scripts.benchmark_blocks --scoring ml20m` or substitute
+`ml1m`. At `d75553d` on U300 CPU 1, each release had two warmup and
+ten measured pairs. See the [complete timings](../scoring-timings.csv).
+The table uses the same units and paired intervals as above.
+
+| Release | NumPy wall / CPU | Native wall / CPU | Native / NumPy | Load range | Peak MiB |
+|---|---:|---:|---:|---:|---:|
+| 1M | 45.46 / 42.58 | 25.94 / 25.53 | 0.5553 [0.5310, 0.6122] | 12.46–12.46 | 290.96 |
+| 20M | 1335.84 / 1206.09 | 998.13 / 920.17 | 0.7169 [0.6682, 0.7784] | 12.51–13.16 | 1057.95 |
+
+All runs completed and both timing gates passed. On each release
+both kernels reproduced the previous raw score hash on every call.
+Peak memory covers the two kernels and the prepared data together.
+These measurements exclude cold cache construction and model fitting.
+They cannot be added to the earlier paired medians to infer an
+end-to-end speedup.

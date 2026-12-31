@@ -45,8 +45,9 @@ def test_context_bytes_match_long_history_and_empty_user(dtype, rank, alpha):
 
 
 @pytest.mark.parametrize("order", ["rating", "user"])
-def test_scored_fit_and_reload_follow_reference(order, monkeypatch, tmp_path):
-    model, data = fixture_model(0.08, "float32", 7, 0.03)
+@pytest.mark.parametrize("rank", [7, 96, 192, 264])
+def test_scored_fit_and_reload_follow_reference(order, rank, monkeypatch, tmp_path):
+    model, data = fixture_model(0.08, "float32", rank, 0.03)
     model.config = replace(model.config, epochs=5, sgd_order=order)
     model.fit(data, validation=data)
     actual = deepcopy(model)
@@ -55,6 +56,7 @@ def test_scored_fit_and_reload_follow_reference(order, monkeypatch, tmp_path):
     restored = CBSVDppRecommender.load(path)
     loaded = restored.predict_dataset(data, clip=False)
     monkeypatch.setattr(cb_svdpp, "_contexts", reference)
+    monkeypatch.setattr(cb_svdpp, "_score_pairs", cb_svdpp.score_pairs)
     model.fit(data, validation=data)
     assert actual.validation_rmse == model.validation_rmse
     for name in model._shapes():
