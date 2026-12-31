@@ -8,6 +8,7 @@ from time import perf_counter
 
 import numpy as np
 
+from recsys_lab._native import block_epoch as _block_epoch
 from recsys_lab._native import epoch as _epoch
 from recsys_lab.data.histories import (
     UserClusterCountIndex,
@@ -49,6 +50,7 @@ class CBSVDppConfig:
     init_std: float = 0.1
     dtype: str = "float32"
     implicit_policy: str = "ratings_as_implicit"
+    sgd_order: str = "rating"
 
 
 class CBSVDppRecommender:
@@ -99,6 +101,8 @@ class CBSVDppRecommender:
                     raise ValueError(f"{name} must be finite and nonnegative")
         if self.config.epochs < 0 or self.config.latent_dim <= 0 or self.config.learning_rate <= 0:
             raise ValueError("epochs must be nonnegative, latent_dim and learning_rate must be positive")
+        if self.config.sgd_order not in ("rating", "user"):
+            raise ValueError("sgd_order must be 'rating' or 'user'")
         if self.config.implicit_policy != "ratings_as_implicit":
             raise ValueError("only implicit_policy='ratings_as_implicit' is currently supported")
         if not 0.0 <= self.config.alpha <= 1.0:
@@ -205,10 +209,18 @@ class CBSVDppRecommender:
                 for _ in range(completed):
                     shuffle.shuffle(order)
 
-        for _ in range(completed, self.config.epochs):
+        for epoch in range(completed, self.config.epochs):
             epoch_started = perf_counter()
             shuffle.shuffle(order)
-            _epoch(self, order, user_ids, item_ids, ratings)
+            if self.config.sgd_order == "user":
+                # Preserve the shared rating shuffle, including across checkpoint replay.
+                rng_order = np.random.default_rng([self.config.seed, 3, epoch])
+                priority = rng_order.permutation(data.n_users)
+                grouped = order[np.argsort(priority[user_ids[order]], kind="stable")]
+                _block_epoch(self, grouped, user_ids, item_ids, ratings)
+                del grouped
+            else:
+                _epoch(self, order, user_ids, item_ids, ratings)
             self.epoch_durations_seconds.append(perf_counter() - epoch_started)
             if validation is not None:
                 self._user_context_cache = None

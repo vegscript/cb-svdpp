@@ -75,3 +75,52 @@ def test_block_lookahead_checks_bounds():
     for bad in (-1, len(data)):
         with pytest.raises(ValueError, match="rating index"):
             _native.block_epoch(model, np.array([0, bad], np.int64), *args)
+
+
+def test_grouped_order_preserves_shared_rating_shuffle_and_replays(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from recsys_lab.models import cb_svdpp
+
+    model, data = fixture_model(0.08, "float64", 7, 0.03)
+    train = data.subset(np.array([1, 3, 5, 0, 7, 4, 6]), name="train")
+    model.config = replace(model.config, epochs=4, sgd_order="user")
+    seen = []
+
+    def record(model, order, *args):
+        seen.append(order.copy())
+        _native.block_epoch(model, order, *args)
+
+    monkeypatch.setattr(cb_svdpp, "_block_epoch", record)
+    model.fit(train, validation=data)
+    rows = train.training_row_indices()
+    shuffle = np.random.default_rng([model.config.seed, 2])
+    for epoch, grouped in enumerate(seen):
+        shuffle.shuffle(rows)
+        priority = np.random.default_rng([model.config.seed, 3, epoch]).permutation(data.n_users)
+        expected = [r for u in priority.argsort() for r in rows if data.base_user_ids[r] == u]
+        np.testing.assert_array_equal(grouped, expected)
+    assert len(seen) == 4
+    expected_model = deepcopy(model)
+    checkpoint = tmp_path / "resume.npz"
+
+    def interrupt(model, order, *args):
+        if len(model.validation_rmse) == 2:
+            raise RuntimeError("interrupted")
+        _native.block_epoch(model, order, *args)
+
+    monkeypatch.setattr(cb_svdpp, "_block_epoch", interrupt)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        model.fit(train, validation=data, checkpoint=checkpoint)
+    monkeypatch.setattr(cb_svdpp, "_block_epoch", record)
+    model.config = replace(model.config, sgd_order="rating")
+    with pytest.raises(ValueError, match="different training"):
+        model.fit(train, validation=data, checkpoint=checkpoint)
+    model.config = expected_model.config
+    model.fit(train, validation=data, checkpoint=checkpoint)
+    assert model.validation_rmse == expected_model.validation_rmse
+    for name in model._shapes():
+        np.testing.assert_array_equal(getattr(model, name), getattr(expected_model, name))
+    model.config = replace(model.config, sgd_order="unknown")
+    with pytest.raises(ValueError, match="sgd_order"):
+        model.fit(train)

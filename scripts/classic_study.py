@@ -39,6 +39,7 @@ class Trial:
     induction_epochs: int = 20
     restarts: int = 10
     legacy: bool = False
+    sgd_order: str = "rating"
 
     def model(self, train, seed):
         cfg = CBSVDppConfig(
@@ -48,6 +49,7 @@ class Trial:
             alpha=self.alpha,
             init_std=self.init,
             legacy_rng=self.legacy,
+            sgd_order=self.sgd_order,
             learning_rate=self.rate,
             lambda_b=self.bias,
             lambda_p=self.reg,
