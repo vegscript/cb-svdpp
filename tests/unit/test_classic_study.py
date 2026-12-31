@@ -61,3 +61,71 @@ def test_three_models_share_user_draws_and_control_the_interval_family():
     errors["svd"][0, 2] = np.nan
     with pytest.raises(ValueError, match="finite"):
         rmse_contrasts(users, errors)
+
+
+def test_streaming_releases_each_vector_and_pairs_training_seeds():
+    from weakref import ref
+
+    from scripts.paired_rmse import rmse_contrasts, streamed_contrasts
+
+    users = np.array([3, 5, 3, 8, 8, 8])
+    seeds = [7, 3]
+    rng = np.random.default_rng(42)
+    errors = {name: rng.normal(size=(2, len(users))) for name in ("cb", "svd", "bayes")}
+    previous = None
+    calls = []
+
+    def load(name, seed):
+        nonlocal previous
+        assert previous is None or previous() is None
+        calls.append((name, seed))
+        row = errors[name][seeds.index(seed)].copy()
+        previous = ref(row)
+        return row
+
+    names = list(errors)
+    result = streamed_contrasts(users, names, seeds, load, draws=131)
+    assert previous() is None
+    assert calls == [(name, seed) for name in names for seed in seeds]
+    assert result == rmse_contrasts(users, errors, draws=131)
+    for models, ids in [(names, []), (names, [3, 3]), (["cb", "cb"], seeds)]:
+        with pytest.raises(ValueError, match="distinct"):
+            streamed_contrasts(users, models, ids, load, draws=1)
+    with pytest.raises(ValueError, match="unpaired"):
+        streamed_contrasts(users, names, seeds, lambda *_: np.zeros(5), draws=1)
+
+
+def test_paired_files_require_matching_protocol_and_user_order(tmp_path):
+    import json
+
+    from scripts.paired_rmse import compare
+
+    users = np.array([3, 5, 3])
+    left, right = tmp_path / "left", tmp_path / "right"
+    rng = np.random.default_rng(42)
+    a, b = rng.normal(size=(2, 5, len(users)))
+    for folder, rows in [(left, a), (right, b)]:
+        for seed, errors in zip([11, 23, 37, 53, 71], rows, strict=True):
+            root = folder / str(seed)
+            root.mkdir(parents=True)
+            run = dict(
+                dataset="fixture",
+                split_seed=1,
+                rows={},
+                data_hashes=[],
+                revision="same",
+                model_seed=seed,
+                confirm=True,
+                trial=folder.name,
+                rmse=float(np.sqrt(np.mean(errors**2))),
+            )
+            (root / "result.json").write_text(json.dumps(run))
+            np.savez(root / "errors.npz", users=users, errors=errors)
+    assert compare(left, right) == paired_rmse(users, a, b)
+    target = right / "71"
+    np.savez(target / "errors.npz", users=users[[1, 0, 2]], errors=b[-1])
+    with pytest.raises(AssertionError):
+        compare(left, right)
+    (target / "result.json").write_text(json.dumps(dict(run, revision="different")))
+    with pytest.raises(ValueError, match="inconsistent protocol"):
+        compare(left, right)

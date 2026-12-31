@@ -409,3 +409,30 @@ full 30,000 draws. Separately measure fresh-process peak RSS with 15
 deterministic synthetic residual vectors on the 20M validation user
 IDs (split 2909, 128 draws). Require a lower peak with the same results.
 This second check measures memory only.
+
+The six refits reproduced their validation RMSEs exactly. The resident
+and streamed analyses returned identical per-seed differences, means
+and interval endpoints in both checks. The user bootstrap on the
+10,000 validation rows gave the following diagnostic contrasts.
+
+| First minus second | Mean RMSE difference | Adjusted interval |
+|---|---:|---:|
+| SVD++ − CB | 0.002467 | [0.000412, 0.004483] |
+| SVD++ − Bayesian MF | 0.000860 | [−0.005635, 0.007256] |
+| CB − Bayesian MF | −0.001608 | [−0.007875, 0.004443] |
+
+Even the lower endpoint for SVD++ minus CB falls below the 0.001
+margin. These intervals condition on two seeds and reused validation
+rows. They support no confirmatory decision.
+
+For the capacity check, load the 2,000,026 ordered validation user IDs
+as an int32 array in each fresh single-threaded Python process. Generate
+one float64 vector per training seed s listed for confirmation and
+method index j (SVD++, CB, Bayesian MF in that order, starting at zero)
+with `np.random.default_rng(s + 1000*j).normal(size=len(users))`.
+Fill three preallocated five-row matrices for the resident reference.
+For `scripts.paired_rmse.streamed_contrasts`, generate each vector on
+request. Use bootstrap seed 619 for both. Linux peak RSS fell from
+345,720 to 109,092 KiB (68.4%). Across M models, S seeds, R ratings
+and U observed users, residual storage falls from MSR to R values
+alongside the same MSU sums. The reduction concerns analysis only.

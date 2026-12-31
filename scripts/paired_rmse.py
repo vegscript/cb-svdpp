@@ -10,21 +10,36 @@ import numpy as np
 
 def rmse_contrasts(users, errors, *, draws=30000, seed=619):
     """All paired contrasts, with Bonferroni intervals for the complete family."""
-    names = list(errors)
-    if len(names) < 2 or draws < 1 or users.ndim != 1 or not users.size:
-        raise ValueError("expected at least two models, positive draws and nonempty users")
-    shape = errors[names[0]].shape
+    if len(errors) < 2:
+        raise ValueError("expected at least two models")
+    shape = next(iter(errors.values())).shape
     if len(shape) != 2 or not shape[0] or shape[1:] != users.shape:
         raise ValueError("expected errors indexed by seed and rating")
+    if any(array.shape != shape for array in errors.values()):
+        raise ValueError("unpaired observations")
+    return streamed_contrasts(
+        users, list(errors), range(shape[0]), lambda name, i: errors[name][i], draws=draws, seed=seed
+    )
+
+
+def streamed_contrasts(users, names, seeds, load_errors, *, draws=30000, seed=619):
+    """Load one aligned residual vector per (model, training seed) in fixed row order."""
+    if len(names) < 2 or draws < 1 or users.ndim != 1 or not users.size:
+        raise ValueError("expected at least two models, positive draws and nonempty users")
+    if len(seeds) == 0 or len(set(names)) != len(names) or len(set(seeds)) != len(seeds):
+        raise ValueError("expected distinct model names and distinct training seeds")
     _, group, counts = np.unique(users, return_inverse=True, return_counts=True)
-    sse = np.empty((len(names), shape[0], len(counts)))
+    sse = np.empty((len(names), len(seeds), len(counts)))
     for index, name in enumerate(names):
-        if errors[name].shape != shape:
-            raise ValueError("unpaired observations")
-        for row, residuals in zip(sse[index], errors[name], strict=True):
+        for row, training_seed in zip(sse[index], seeds, strict=True):
+            residuals = load_errors(name, training_seed)
+            if residuals.shape != users.shape:
+                raise ValueError("unpaired observations")
             row[:] = np.bincount(group, weights=np.square(residuals, dtype=np.float64))
+            del residuals
             if not np.isfinite(row).all():
                 raise ValueError("expected finite squared errors")
+    del group
 
     rng = np.random.default_rng(seed)
     scores = np.empty((draws, len(names)))
@@ -38,7 +53,7 @@ def rmse_contrasts(users, errors, *, draws=30000, seed=619):
             row[:] = np.bincount(ids, minlength=len(counts))
         squared = weights @ sse.reshape(-1, len(counts)).T
         rmse = np.sqrt(squared / (weights @ counts)[:, None])
-        scores[i : i + size] = rmse.reshape(size, len(names), shape[0]).mean(axis=2)
+        scores[i : i + size] = rmse.reshape(size, len(names), len(seeds)).mean(axis=2)
 
     point = np.sqrt(sse.sum(axis=2) / users.size)
     tail = 0.05 / (len(names) * (len(names) - 1))
@@ -58,32 +73,33 @@ def paired_rmse(users, candidate, baseline, *, draws=10000, seed=619):
 
 
 def compare(left, right):
-    rows = []
-    users = None
+    seeds = [11, 23, 37, 53, 71]
+    with np.load(left / str(seeds[0]) / "errors.npz", allow_pickle=False) as data:
+        users = data["users"]
     context = None
     configs = {}
-    for folder in (left, right):
-        for seed in [11, 23, 37, 53, 71]:
-            root = folder / str(seed)
-            run = json.loads((root / "result.json").read_text())
-            cohort = [run[key] for key in ("dataset", "split_seed", "rows", "data_hashes", "revision")]
-            if context is None:
-                context = cohort
-            if (
-                not run["confirm"]
-                or run["model_seed"] != seed
-                or cohort != context
-                or configs.setdefault(folder, run["trial"]) != run["trial"]
-            ):
-                raise ValueError(f"inconsistent protocol at {root}")
-            with np.load(root / "errors.npz", allow_pickle=False) as data:
-                if users is None:
-                    users = data["users"]
-                np.testing.assert_array_equal(users, data["users"])
-                errors = data["errors"]
-                np.testing.assert_allclose(np.sqrt(np.mean(errors**2)), run["rmse"], rtol=1e-12)
-                rows.append(errors)
-    return paired_rmse(users, *np.vsplit(np.stack(rows), 2))
+
+    def load(folder, seed):
+        nonlocal context
+        root = folder / str(seed)
+        run = json.loads((root / "result.json").read_text())
+        cohort = [run[key] for key in ("dataset", "split_seed", "rows", "data_hashes", "revision")]
+        if context is None:
+            context = cohort
+        if (
+            not run["confirm"]
+            or run["model_seed"] != seed
+            or cohort != context
+            or configs.setdefault(folder, run["trial"]) != run["trial"]
+        ):
+            raise ValueError(f"inconsistent protocol at {root}")
+        with np.load(root / "errors.npz", allow_pickle=False) as data:
+            np.testing.assert_array_equal(users, data["users"])
+            errors = data["errors"]
+            np.testing.assert_allclose(np.sqrt(np.mean(errors**2)), run["rmse"], rtol=1e-12)
+            return errors
+
+    return streamed_contrasts(users, [left, right], seeds, load, draws=10000)[left, right]
 
 
 if __name__ == "__main__":
