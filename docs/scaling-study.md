@@ -50,6 +50,17 @@ Never refit on validation. Clip only for scoring, to the dataset's scale.
   and a pilot that fits the hard limits. Report a domain change separately.
   Segmented capacity checks and synthetic workloads cannot decide quality.
 
+### Additional release near 100M
+
+No additional release is admitted yet. The [Goodreads source](https://cseweb.ucsd.edu/~jmcauley/datasets/goodreads.html)
+reports 104,551,549 ratings and restricts use to academic work.
+The [Letterboxd compilation](https://huggingface.co/datasets/titouann/letterboxd-140M-movies-ratings-2026#terms-of-use)
+reports 145,446,611 ratings. Its publisher flags restrictions on collection
+and redistribution and limits the license to its own contribution.
+Neither source was downloaded. Eligibility must be established before
+running a study on either. Concatenating overlapping MovieLens releases
+would duplicate observations and cannot supply an independent 100M test.
+
 ## Search and controls
 
 Start from the [previous profiles](../configs/experiments/classic-confirmation.json).
@@ -106,7 +117,10 @@ below 1.00. Report run order, load, failures and peak memory. Interrupted
 runs cannot establish uninterrupted wall time.
 
 See the [validation context measurements](math/validation-context.md) for
-the cost of assembling user vectors before scoring.
+the cost of assembling user vectors before scoring. The
+[Bayesian input and sampler checks](math/streaming-bayes.md#sparse-input-capacity)
+separate sparse matrix construction, a single Gibbs sweep and the cost
+of retaining complete chains.
 
 Keep a scalar reference. For exact optimizations compare parameter and
 prediction hashes at matched boundaries. For changed arithmetic freeze

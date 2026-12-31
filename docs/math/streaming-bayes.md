@@ -259,3 +259,26 @@ larger rank or after long chains.
 taskset -c "$CPU" python -m scripts.profile_models ml20m bayes --curve \
     --overrides '{"iterations":1,"retained":1}'
 ```
+
+### One-sweep observations
+
+Both runs completed at `bae20b5` on U300 CPU 1, myFM 0.4.0, with
+6 GB per service, no swap and a 180-second wall limit. Each returned
+one finite validation checkpoint. An independent check read the three
+NPY arrays, matched their hashes and counted training coverage by
+histogram. Replaying missing-ID promotions in permutation order moved
+26 and 862 rows into training respectively. Both ordered training and
+validation hashes matched the runs.
+
+| Release | Training / validation rows | CPU s | Wall s | Peak RSS MiB | Service peak |
+|---|---:|---:|---:|---:|---:|
+| 1M | 800,193 / 100,020 | 4.91 | 5.38 | 400.63 | 268.2 MiB |
+| 20M | 16,001,072 / 2,000,026 | 98.76 | 103.32 | 3303.04 | 2.8 GiB |
+
+CPU and wall time start with the split resident and include construction,
+sampling and validation. Both peaks cover the entire invocation. The
+service peak is the rounded systemd memory charge. Shared mapped pages
+can be resident in this process while charged elsewhere. Treat these
+two peaks separately. The larger RSS observation is 3.46 decimal GB.
+One sweep fits locally. Neither this run nor the retained-draw arithmetic
+establishes that a complete high-rank chain fits the project-wide cap.
