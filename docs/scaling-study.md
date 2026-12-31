@@ -548,3 +548,59 @@ request. Use bootstrap seed 619 for both. Linux peak RSS fell from
 345,720 to 109,092 KiB (68.4%). Across M models, S seeds, R ratings
 and U observed users, residual storage falls from MSR to R values
 alongside the same MSU sums. The reduction concerns analysis only.
+
+## Committed confirmation and paired reports
+
+Keep the evidence for one release together in a private directory.
+It contains the ordered `index.json` described above, all its curves
+and `ledger.jsonl` with every attempt. Audit charges, order, completion,
+convergence and any unresolved boundaries before accepting the proposal.
+The digest binds the reviewed ledger bytes. It cannot detect omitted
+trials at the source. Keep all raw ratings, per-row residuals and
+working files out of Git.
+
+After review, serialize `scripts.confirm.proposal(Path(root))` as JSON
+at `configs/experiments/scale-<dataset>-confirmation.json`. Commit it
+with the reviewed search record on the measured revision, keeping
+training code and dependencies unchanged. No confirmation file has
+been issued in the preparation checks. Each invocation verifies
+the clean checkout, committed proposal against the original evidence,
+source ancestry, unchanged code, sampler version, native binary and
+CPU affinity. Verify host identity and allocation separately. The
+registry check covers the release and the requested row order.
+
+In an allocated window run exactly one profile, seed and split per
+process. The arguments below illustrate profile index zero on the
+primary split. Use the same profile indices and seeds on both splits.
+A new output directory is required for every fit. A failed attempt
+may leave an incomplete directory. Preserve that attempt and reconcile
+its cost before retrying. Each successful fit stores signed float64
+errors (prediction minus rating) in row order and publishes the JSON
+record last. Confirmation times include prediction and metrics and
+are separate from the seed-1 validation deadlines.
+
+```sh
+taskset -c "$CPU" python -m scripts.confirm ml32m "$root" 2909 0 101
+# After completing all profiles and all five seeds for this split
+python -m scripts.report_confirmation ml32m "$root" 2909
+```
+
+Generate each split report on the frozen checkout. A report verifies
+the exact profile, seed, split, ordered test indices, residual digest
+and five metrics for every run. It draws users once per bootstrap
+replicate across all distinct profiles. Taking any subset of the
+profile columns leaves the same user multiplicities and denominators,
+so a repeated profile can serve several deadlines without refitting
+or redrawing. Adjust intervals within each comparison separately.
+For a reversed contrast [L,H] becomes [−H,−L]. Only 32M split 2909
+has a confirmatory quality decision. A margin exactly equal to 0.001
+or a win over just one competitor leaves the decision unresolved.
+Budget comparisons, the 20M results and split 4153 are descriptive.
+
+An isolated Git fixture with 203 synthetic ratings and synthetic
+selection curves exercised seven distinct replay profiles, five
+fresh seeds and both splits. All 70 fits completed. Both reports used
+30,000 draws. Separate tests check all three models against direct
+prediction, mismatched evidence, altered code, reordered residuals,
+missed deadlines, reversed contrasts and the strict margin. This
+exercises the procedure without scoring a MovieLens test set.

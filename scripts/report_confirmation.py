@@ -1,0 +1,89 @@
+"""Summarize paired, locked predictions separately for each study split."""
+
+import argparse
+import json
+from pathlib import Path
+from statistics import mean, stdev
+
+import numpy as np
+from threadpoolctl import threadpool_limits
+
+from scripts.classic_study import fingerprint
+from scripts.compare_curves import BUDGETS
+from scripts.confirm import SEEDS, SPLITS, committed_selection, error_metrics, load_split
+from scripts.paired_rmse import bootstrap_scores, contrasts
+from scripts.select_profiles import digest
+
+
+def winner(pairs):
+    """For a reversed contrast the upper bound is the negative lower bound."""
+    wins = dict.fromkeys(("svd", "cb", "bayes"), 0)
+    for (a, b), row in pairs.items():
+        low, high = row["interval"]
+        wins[a] += int(high < -0.001)
+        wins[b] += int(low > 0.001)
+    return next((name for name, count in wins.items() if count == 2), None)
+
+
+def summarize(root, frozen, split_seed, test, *, draws=30000):
+    selection = frozen["selection"]
+    profiles = selection["profiles"]
+    expected = [len(test), fingerprint(test.row_indices)]
+    freeze = digest(frozen)
+    records = [[] for _ in profiles]
+
+    def load(index, seed):
+        path = root / "confirmation" / str(split_seed) / str(index) / str(seed)
+        run = json.loads((path / "result.json").read_text())
+        errors = np.load(path / "errors.npy", mmap_mode="r", allow_pickle=False)
+        if (
+            run["freeze_sha256"] != freeze
+            or (run["profile"], run["split"], run["seed"]) != (index, split_seed, seed)
+            or run["test"] != expected
+            or errors.shape != (len(test),)
+            or errors.dtype != np.float64
+            or fingerprint(errors) != run["errors_sha256"]
+            or error_metrics(errors) != run["metrics"]
+        ):
+            raise ValueError(f"inconsistent replay at {path}")
+        records[index].append(run)
+        return errors
+
+    point, scores = bootstrap_scores(test.user_ids, range(len(profiles)), SEEDS, load, draws=draws)
+    results = []
+    for group in records:
+        values = {k: [r["metrics"][k] for r in group] for k in group[0]["metrics"]}
+        results.append(dict(means={k: mean(v) for k, v in values.items()}, seed_sd=stdev(values["rmse"]), runs=group))
+
+    def compare(choices, primary=False):
+        selected = {name: row["profile"] if row is not None else None for name, row in choices.items()}
+        names = [name for name, index in selected.items() if index is not None]
+        indices = [selected[name] for name in names]
+        pairs = contrasts(names, point[indices], scores[:, indices]) if len(names) >= 2 else {}
+        report = dict(profiles=selected, contrasts=[dict(first=a, second=b, **row) for (a, b), row in pairs.items()])
+        if primary:
+            report["winner"] = winner(pairs)
+        return report
+
+    primary = selection["context"]["dataset"] == "ml32m" and split_seed == SPLITS[0]
+    budgets = selection["deadlines"]
+    return dict(
+        split=split_seed,
+        freeze_sha256=freeze,
+        draws=draws,
+        profiles=results,
+        quality=compare(selection["quality"], primary),
+        deadlines={str(t): compare({m: rows[str(t)] for m, rows in budgets.items()}) for t in BUDGETS},
+    )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("dataset", choices=["ml20m", "ml32m"])
+    parser.add_argument("root", type=Path)
+    parser.add_argument("split", type=int, choices=SPLITS)
+    args = parser.parse_args()
+    with threadpool_limits(limits=1):
+        frozen = committed_selection(args.dataset, args.root)
+        test = load_split(args.dataset, args.split, frozen).test
+        print(json.dumps(summarize(args.root, frozen, args.split, test), indent=2, allow_nan=False))

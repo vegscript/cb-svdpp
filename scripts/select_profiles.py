@@ -87,12 +87,15 @@ def select(groups, registry):
     )
 
 
+def from_index(index):
+    groups = [
+        [json.loads((index.parent / file).read_text()) for file in group] for group in json.loads(index.read_text())
+    ]
+    return select(groups, json.loads(REGISTRY.read_text()))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("index", type=Path, help="ordered JSON list of groups of validation filenames")
     args = parser.parse_args()
-    groups = [
-        [json.loads((args.index.parent / file).read_text()) for file in group]
-        for group in json.loads(args.index.read_text())
-    ]
-    print(json.dumps(select(groups, json.loads(REGISTRY.read_text())), indent=2, allow_nan=False))
+    print(json.dumps(from_index(args.index), indent=2, allow_nan=False))

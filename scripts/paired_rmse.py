@@ -24,6 +24,12 @@ def rmse_contrasts(users, errors, *, draws=30000, seed=619):
 
 def streamed_contrasts(users, names, seeds, load_errors, *, draws=30000, seed=619):
     """Load one aligned residual vector per (model, training seed) in fixed row order."""
+    point, scores = bootstrap_scores(users, names, seeds, load_errors, draws=draws, seed=seed)
+    return contrasts(names, point, scores)
+
+
+def bootstrap_scores(users, names, seeds, load_errors, *, draws=30000, seed=619):
+    """Reuse the same user multiplicities across all selected profiles."""
     if len(names) < 2 or draws < 1 or users.ndim != 1 or not users.size:
         raise ValueError("expected at least two models, positive draws and nonempty users")
     if len(seeds) == 0 or len(set(names)) != len(names) or len(set(seeds)) != len(seeds):
@@ -56,6 +62,11 @@ def streamed_contrasts(users, names, seeds, load_errors, *, draws=30000, seed=61
         scores[i : i + size] = rmse.reshape(size, len(names), len(seeds)).mean(axis=2)
 
     point = np.sqrt(sse.sum(axis=2) / users.size)
+    return point, scores
+
+
+def contrasts(names, point, scores):
+    """Adjust for the pairs within one prespecified comparison family."""
     tail = 0.05 / (len(names) * (len(names) - 1))
     results = {}
     for a, b in combinations(range(len(names)), 2):
