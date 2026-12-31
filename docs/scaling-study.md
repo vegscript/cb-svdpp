@@ -50,6 +50,39 @@ Never refit on validation. Clip only for scoring, to the dataset's scale.
   and a pilot that fits the hard limits. Report a domain change separately.
   Segmented capacity checks and synthetic workloads cannot decide quality.
 
+### Release and row identities
+
+[The study registry](../configs/experiments/scale-inputs.json) records
+the ZIP SHA-256, counts (rows, users, rated items), scale, array dtypes
+and SHA-256 digests in user, item, rating order. Each split records the
+length and digest of each ordered int64 row vector. These digests bind
+the split to the prepared arrays without storing user data in Git.
+Run `python -m scripts.study_inputs ml100k ml1m ml10m ml20m` on the
+data host to regenerate the entries. Compare them before accepting
+a new preparation. The profile driver verifies the resident arrays
+and partitions before model construction and reports `verify_s`
+separately. No archive is required at the compute host.
+
+The coverage check has an independent formulation. In permutation
+order start with the first ⌊4N/5⌋ positions. Add the first position of
+every user and every item. A first occurrence beyond the prefix has
+an unseen endpoint, so it must move to training. At every later
+occurrence of that endpoint its first row is already in training.
+Thus a tail row moves if and only if it is a first occurrence for
+either endpoint. Take the union before counting, preserve permutation
+order and reserve the first ⌊N/10⌋ remaining rows for validation.
+The rest form the test index. The checker uses per-ID minimum positions
+and compares every ordered index without computing any test errors.
+
+| Release | Split | Train | Validation | Test indices | Promoted |
+|---|---:|---:|---:|---:|---:|
+| 100K | 1103 | 80,020 | 10,000 | 9,980 | 20 |
+| 1M | 1103 | 800,193 | 100,020 | 99,996 | 26 |
+| 10M | 2909 | 8,000,069 | 1,000,005 | 999,980 | 26 |
+| 10M | 4153 | 8,000,066 | 1,000,005 | 999,983 | 23 |
+| 20M | 2909 | 16,001,072 | 2,000,026 | 1,999,165 | 862 |
+| 20M | 4153 | 16,001,077 | 2,000,026 | 1,999,160 | 867 |
+
 ### Additional release near 100M
 
 No additional release is admitted yet. The [Goodreads source](https://cseweb.ucsd.edu/~jmcauley/datasets/goodreads.html)

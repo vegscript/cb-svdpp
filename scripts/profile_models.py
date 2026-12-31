@@ -19,6 +19,7 @@ from recsys_lab.data.splitters import random_split_with_train_coverage
 from recsys_lab.metrics import mae, rmse
 from scripts.classic_study import BayesianTrial, Trial, design, fingerprint
 from scripts.stream_bayes import posterior_mean
+from scripts.study_inputs import REGISTRY, verify
 
 
 def split_identity(train, validation):
@@ -203,6 +204,8 @@ def main():
         raise ValueError("dataset mismatch")
     split = random_split_with_train_coverage(data, seed=split_seed)
     partitioned = perf_counter()
+    hashes = verify(data, split, split_seed, json.loads(REGISTRY.read_text()))
+    verified = perf_counter()
     if args.ablation:
         from scripts.cluster_control import ablation
 
@@ -220,7 +223,8 @@ def main():
         revision=revision,
         extension=fingerprint(np.fromfile(_native.__file__, dtype=np.uint8)),
         myfm=version("myfm") if args.method == "bayes" else None,
-        input_hashes=[fingerprint(a) for a in (data.user_ids, data.item_ids, data.ratings)],
+        input_hashes=hashes,
+        verify_s=verified - partitioned,
         load_s=loaded - start,
         split_s=partitioned - loaded,
     )
