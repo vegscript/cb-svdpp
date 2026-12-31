@@ -171,3 +171,31 @@ per loop per epoch. CB additionally visited 4,909,680 cluster rows,
 the control 80,020. The Bayesian predictor retained 5,544,064 scalar
 parameter values across 64 draws. These counts guide profiling. The
 single runs establish neither scaling nor a winner on the primary task.
+
+## Moving prepared inputs
+
+Keep the original release, raw manifest and ID mappings with the data owner.
+Use the [32M configuration](../configs/data/movielens_32m.yaml) with the
+official `ml-32m.zip` extracted under `data/raw/ml32m/`. Verify the archive
+against the publisher's checksum and record its SHA-256 and source in
+`data/raw/ml32m/download_manifest.json` before preparation.
+
+```sh
+python -m recsys_lab.cli.main prepare-dataset configs/data/movielens_32m.yaml
+python -m scripts.portable_ratings data/processed/ml32m/*_manifest.json > artifacts/local/inputs_manifest.json
+```
+
+Stage just that generated manifest and the three named NPY files together
+in an empty `data/processed/ml32m/` in the temporary checkout. Keep a
+trusted manifest hash with the originating run. Verify it on transfer.
+The loader resolves the three filenames against the manifest directory,
+opens read-only mappings and verifies SHA-256 over each array's data
+before splitting. Include this verification in load time. Do not mix
+original and portable manifests in a single dataset directory.
+
+For two int32 IDs and a float32 rating the payload is 12 bytes per row.
+A local relocation check on 100K, 1M, 10M and 20M compared all three
+arrays and the ordered training and validation hashes at split 1103.
+All agreed. On 20M the portable input occupied 240,004,373 bytes including
+headers and the formatted manifest. This checks transport locally. It
+does not measure peak training memory or remote bandwidth.

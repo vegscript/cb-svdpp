@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -239,9 +240,26 @@ def _load_ratings_data_from_array_artifacts(
     if not isinstance(interaction_arrays, dict):
         raise TypeError("artifacts.interaction_arrays must be an object when present")
 
-    user_ids = np.load(Path(interaction_arrays["user_ids_npy"]), mmap_mode=mmap_mode)
-    item_ids = np.load(Path(interaction_arrays["item_ids_npy"]), mmap_mode=mmap_mode)
-    ratings = np.load(Path(interaction_arrays["ratings_npy"]), mmap_mode=mmap_mode)
+    portable = payload.get("kind") == "portable_ratings_v1"
+
+    def load_array(key: str) -> np.ndarray:
+        path = Path(interaction_arrays[key])
+        if portable:
+            if mmap_mode not in (None, "r") or path.name != str(path) or not path.name:
+                raise ValueError("portable arrays require read-only sibling files")
+            path = manifest_path.parent / path
+            if path.is_symlink() or not path.is_file():
+                raise ValueError("expected a regular portable array file")
+        array = np.load(path, mmap_mode=mmap_mode, allow_pickle=False)
+        if portable and hashlib.sha256(array).hexdigest() != payload["array_sha256"][key]:
+            raise ValueError(f"portable array checksum mismatch for {key}")
+        return array
+
+    user_ids = load_array("user_ids_npy")
+    item_ids = load_array("item_ids_npy")
+    ratings = load_array("ratings_npy")
+    if portable and (ratings.size != payload["counts"]["interactions"] or ratings.dtype.name != payload["dtype"]):
+        raise ValueError("unexpected portable rating count or dtype")
 
     if user_ids.ndim != 1 or item_ids.ndim != 1 or ratings.ndim != 1:
         raise ValueError("interaction array artifacts must be 1D arrays")
@@ -274,7 +292,9 @@ def load_ratings_data_from_manifest(
     manifest_path = path.resolve()
     payload = load_processed_dataset_manifest(manifest_path)
     artifacts = payload["artifacts"]
-    if prefer_interaction_arrays and "interaction_arrays" in artifacts:
+    if payload.get("kind") == "portable_ratings_v1" or (
+        prefer_interaction_arrays and "interaction_arrays" in artifacts
+    ):
         return _load_ratings_data_from_array_artifacts(
             manifest_path=manifest_path,
             payload=payload,

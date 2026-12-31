@@ -31,6 +31,7 @@ DATASET_ORDER = {
     "ml1m": 1,
     "ml10m": 2,
     "ml20m": 3,
+    "ml32m": 4,
 }
 
 MODEL_ORDER = {

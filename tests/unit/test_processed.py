@@ -204,3 +204,36 @@ def test_ratings_data_subset_composes_row_selection_without_copying_base_arrays(
     np.testing.assert_array_equal(nested_subset.user_ids, np.asarray([0], dtype=np.int32))
     np.testing.assert_array_equal(nested_subset.item_ids, np.asarray([1], dtype=np.int32))
     np.testing.assert_allclose(nested_subset.ratings, np.asarray([3.5], dtype=np.float32))
+
+
+def test_portable_ratings_verify_relocated_arrays_before_use(tmp_path: Path):
+    from scripts.portable_ratings import portable_manifest
+
+    arrays = {}
+    for key, values in (("user_ids", [0, 1, 0]), ("item_ids", [1, 0, 2]), ("ratings", [3, 5, 2])):
+        path = tmp_path / f"{key}.npy"
+        np.save(path, np.array(values, dtype=np.float32 if key == "ratings" else np.int32))
+        arrays[key + "_npy"] = str(path)
+    original = _base_manifest(interactions_path=tmp_path / "unused.parquet")
+    original["artifacts"]["interaction_arrays"] = arrays
+    seed = tmp_path / "source.json"
+    _write_manifest(seed, original)
+    portable = portable_manifest(seed)
+    assert str(tmp_path) not in json.dumps(portable)
+    manifest = tmp_path / "other" / "portable_manifest.json"
+    _write_manifest(manifest, portable)
+    for name in arrays.values():
+        Path(name).rename(manifest.parent / Path(name).name)
+    data = load_ratings_data_from_manifest(manifest)
+    np.testing.assert_array_equal(data.ratings, [3, 5, 2])
+    assert not data.ratings.flags.writeable
+    assert portable_manifest(manifest) == portable
+    with pytest.raises(ValueError, match="read-only"):
+        load_ratings_data_from_manifest(manifest, prefer_interaction_arrays=True, mmap_mode="r+")
+    np.save(manifest.parent / "ratings.npy", np.array([3, 4, 2], dtype=np.float32))
+    with pytest.raises(ValueError, match="checksum mismatch"):
+        load_ratings_data_from_manifest(manifest, prefer_interaction_arrays=True)
+    portable["artifacts"]["interaction_arrays"]["ratings_npy"] = "../ratings.npy"
+    _write_manifest(manifest, portable)
+    with pytest.raises(ValueError, match="sibling"):
+        load_ratings_data_from_manifest(manifest, prefer_interaction_arrays=True)

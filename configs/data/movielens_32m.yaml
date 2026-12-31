@@ -1,0 +1,18 @@
+metadata:
+  status: draft
+  owner: repo
+  purpose: dataset_contract
+
+dataset:
+  name: MovieLens 32M
+  short_name: ml32m
+  source_family: movielens
+  benchmark_eligible: true
+  format_family: modern_csv
+  raw_relpath: data/raw/ml32m/ml-32m
+  raw_manifest_relpath: data/raw/ml32m/download_manifest.json
+  interim_relpath: data/interim/ml32m
+  processed_relpath: data/processed/ml32m
+  default_split_family: benchmark_random_v1
+  explicit_feedback_only: true
+  default_implicit_policy: ratings_as_implicit

@@ -13,6 +13,7 @@ Offizieller Scope:
 - `MovieLens 1M`
 - `MovieLens 10M`
 - `MovieLens 20M`
+- `MovieLens 32M`
 
 Andere Datasets duerfen spaeter ergaenzt werden, aber nicht still unter
 denselben Benchmark-Namen laufen.
