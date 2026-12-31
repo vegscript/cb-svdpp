@@ -19,7 +19,8 @@ from recsys_lab.data.splitters import random_split_with_train_coverage
 from recsys_lab.models.cb_svdpp import CBSVDppConfig, CBSVDppRecommender
 from recsys_lab.models.inference import build_user_context_cache, score_pairs
 from scripts.check_blocks import fixed_order
-from scripts.classic_study import design, fingerprint
+from scripts.classic_study import BayesianTrial, design, fingerprint
+from scripts.study_inputs import REGISTRY, verify
 
 
 def summarize(pairs, baseline="direct", candidate="blocked"):
@@ -74,7 +75,9 @@ def training_split(dataset):
     if data.name != dataset:
         raise ValueError("dataset mismatch")
     seed = 1103 if dataset in ("ml100k", "ml1m") else 2909
-    return random_split_with_train_coverage(data, seed=seed), seed
+    split = random_split_with_train_coverage(data, seed=seed)
+    verify(data, split, seed, json.loads(REGISTRY.read_text()))
+    return split, seed
 
 
 def grouping(dataset):
@@ -179,11 +182,54 @@ def sparse_design(dataset):
     return dict(dataset=dataset, split_seed=seed, rows=len(split.train), **result)
 
 
+def paired_scores(kernels, prepare, tolerance):
+    reference = None
+    max_error = 0.0
+
+    def checksum(_, scores):
+        nonlocal reference, max_error
+        if reference is None:
+            reference = scores.copy()
+        if scores.shape != reference.shape or not np.isfinite(scores).all():
+            raise ValueError("invalid raw scores")
+        max_error = max(max_error, float(np.max(np.abs(scores - reference))))
+        if max_error > tolerance:
+            raise ValueError("raw score mismatch")
+        return fingerprint(scores)
+
+    result = paired(kernels, prepare, checksum)
+    return dict(max_error=max_error, **result)
+
+
+def score_draw(draw, users, items, n_users):
+    """Two active features per row, with the item columns following the users."""
+    bias = draw.w
+    factors = np.ascontiguousarray(draw.V)
+    return _native.score_pairs(
+        users, items, draw.w0, bias[:n_users], bias[n_users:], factors[:n_users], factors[n_users:]
+    )
+
+
+def draw_scoring(dataset):
+    split, seed = training_split(dataset)
+    train, valid = split.train, split.validation
+    trial = BayesianTrial(iterations=1, retained=1)
+    model = trial.model(1)
+    trial.fit(model, train, design(train))
+    (draw,) = model.predictor_.samples
+    features = design(valid)
+    users, items = valid.user_ids, valid.item_ids
+    kernels = {
+        "myfm": lambda: draw.predict_score(features, []),
+        "native": lambda: score_draw(draw, users, items, train.n_users),
+    }
+    result = paired_scores(kernels, lambda: (), 1e-12)
+    return dict(dataset=dataset, split_seed=seed, rows=len(valid), rank=trial.rank, **result)
+
+
 def relation_blocks(dataset, *, sweeps=None):
     from myfm import RelationBlock
     from scipy.sparse import eye
-
-    from scripts.classic_study import BayesianTrial
 
     split, seed = training_split(dataset)
     valid = design(split.validation)
@@ -212,21 +258,9 @@ def relation_blocks(dataset, *, sweeps=None):
         )
         return model.predict(valid)
 
-    reference = None
-    max_error = 0.0
-
-    def checksum(_, scores):
-        nonlocal reference, max_error
-        if reference is None:
-            reference = scores.copy()
-        max_error = max(max_error, float(np.max(np.abs(scores - reference))))
-        if not np.isfinite(scores).all() or max_error > 1e-10:
-            raise ValueError("relation block score mismatch")
-        return fingerprint(scores)
-
     kernels = {"csr": lambda train: fit(train, False), "blocks": lambda train: fit(train, True)}
-    result = paired(kernels, lambda: (copy(split.train),), checksum)
-    return dict(dataset=dataset, split_seed=seed, sweeps=sweeps, max_error=max_error, **result)
+    result = paired_scores(kernels, lambda: (copy(split.train),), 1e-10)
+    return dict(dataset=dataset, split_seed=seed, sweeps=sweeps, **result)
 
 
 def main():
@@ -237,6 +271,7 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     for flag in ("--grouping", "--contexts", "--scoring", "--design", "--parallel"):
         modes.add_argument(flag, choices=["ml1m", "ml20m", "ml32m"])
+    modes.add_argument("--draw", choices=["ml100k", "ml1m"])
     modes.add_argument("--relations", choices=["ml100k", "ml1m"])
     parser.add_argument("--sweeps", type=int, choices=[1, 8], help="override sweep count for --relations")
     options = parser.parse_args()
@@ -249,6 +284,8 @@ def main():
         results = [("parallel", validation_kernel(options.parallel, workers=len(cpus)))]
     elif len(cpus) != 1:
         parser.error("pin one CPU for serial measurements")
+    elif options.draw:
+        results = [("draw", draw_scoring(options.draw))]
     elif options.relations:
         results = [("relations", relation_blocks(options.relations, sweeps=options.sweeps))]
     elif options.grouping:

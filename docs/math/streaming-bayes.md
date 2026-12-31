@@ -283,6 +283,32 @@ two peaks separately. The larger RSS observation is 3.46 decimal GB.
 One sweep fits locally. Neither this run nor the retained-draw arithmetic
 establishes that a complete high-rank chain fits the project-wide cap.
 
+### Extension to 32M
+
+At `4b7d98a` the one-sweep check on 32M split 2909 used the
+same CPU, rank, seed, sampler, 6 GB ceiling and a 360 s wall limit.
+Training and validation took 215.86 CPU seconds and 285.22 wall seconds
+with the split resident. Peak process RSS was 4,888.94 MiB (5.13 GB).
+The service peaked at 4.7 GiB with no swap. One finite validation
+point was returned. Recomputing training coverage by histogram and
+replaying the 4,248 promotions independently reproduced both ordered
+row hashes for 25,604,411 training and 3,200,020 validation rows.
+The different native builds and shared laptop load preclude treating
+the two release timings as a controlled scaling comparison.
+
+For 32M split 2909, U+I = 285,380. At rank 32 the 256 stored
+draws alone occupy 19,287,123,968 bytes. The training CSR passed
+to the fit remains live and occupies 28 × 25,604,411 + 4 =
+716,923,512 bytes. Together they exceed the 20 GB cap by
+4,047,480 bytes before counting responses or sampler workspace.
+Avoid a stored fit even at this rank. For 256 draws at ranks
+96 and 256 the parameters alone would consume 56.69 and 150.21 GB.
+
+With a fixed validation target, one retained draw and the running
+sum instead occupy 100,940,488 bytes at rank 32, 247,055,048 at
+rank 96 and 612,341,448 at rank 256. These figures cover only the
+two named allocations. They cannot establish a full-fit peak.
+
 ## Separating burn-in and averaging length
 
 The 256-draw diagnostic failed. Repeat the 100K diagnostic with the
@@ -419,3 +445,38 @@ load 22.29–22.99 and peak RSS 261.80 MiB. The direction still differs
 between releases at one sweep. Dataset dimensions, sparsity and locality
 also differ. The benefit on 1M merits testing on longer fits before
 switching representations. No general training speedup follows.
+
+## Two-feature scoring of a Gibbs draw
+
+Each target row has a one at u and a one at U+i. The factorization
+machine interaction per coordinate is
+
+    ((x + y)² − x² − y²)/2 = xy
+
+for the two active factors x and y. Hence the [native pair
+scorer](validation-context.md) can evaluate the biased dot product
+directly. The sampler still receives the identical training CSR.
+Changing the sum changes rounding. Each raw prediction and each
+prefix mean must agree with myFM to 1e−12 absolute error. Require
+the same bound on clipped prefix RMSE. The clipping map is
+1-Lipschitz and the reverse triangle inequality bounds the change in
+RMSE by the largest score error. Use independent scalar products
+on a repeated-pair fixture at every study rank. Test a complete
+100K reference chain (split 1103, seed 1) before timing.
+
+Compare one fixed rank-32 draw after the first sweep, seed 1, on
+100K and 1M split 1103. Prepare the validation CSR and the two
+validation ID vectors once. Time each myFM call against the entire
+native call including access to the draw and conversion from column
+to row major. Use two warmups and ten balanced pairs as in the
+[study protocol](../scaling-study.md). Require finite, repeatable
+outputs and the raw error bound on every call. This isolates only
+prediction per draw. Keep the existing default during this check.
+
+All six fixture ranks passed. For the 100K reference use a callback
+on iterations 65–128, calling both scorers on each draw and updating
+separate float64 sums. Compare their means after each addition. The
+myFM path reproduced the reference SHA-256 above. Over all 64 draws
+the maximum differences were 8.89e−15 or less for raw scores, 7.11e−15
+for their running means and 2.23e−16 for clipped RMSE. The final raw
+hashes differed, as expected from the changed reduction.
