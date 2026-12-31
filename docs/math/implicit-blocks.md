@@ -185,3 +185,28 @@ and 20M measure only grouping of the shuffled training rows with the
 study splits, excluding shuffle and priority generation equally from
 both arms. Follow the [paired timing rule](../scaling-study.md). No
 test scoring. Reject a speed claim on any dataset that misses the rule.
+
+### Grouping measurements
+
+Run `taskset -c 1 python -m scripts.benchmark_blocks --grouping ml1m`
+and repeat with `ml20m`. Revision `710d05b`, Intel U300, model seed 1,
+first epoch, splits 1103 and 2909 respectively. Both implementations
+received the same shuffled row IDs and dense priorities. The timer
+includes output allocation. Every repeat matched the NumPy output hash.
+The fixture fits also matched all parameter arrays, raw predictions and
+validation curves including replay.
+
+[All observations](../grouping-timings.csv) use the same paired design
+as the epoch benchmark. Times below are separate wall medians in ms.
+Ratios summarize native divided by NumPy **within** each timed pair.
+
+| Dataset | Training rows | NumPy | Native | Paired ratio | 95% interval | Peak process MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| 1M | 800,193 | 231.48 | 150.70 | 0.6315 | [0.5163, 0.7249] | 274.80 |
+| 20M | 16,001,072 | 5495.00 | 4456.29 | 0.8049 | [0.7136, 0.8644] | 960.19 |
+
+No pairs failed. Both datasets pass the timing rule. Peak RSS covers
+both implementations and data preparation. The laptop was under heavy
+shared load (one-minute averages 17.56–29.68). The smaller relative gain
+on 20M warrants profiling memory access on the workstation. These runs
+measure the ordering step only and make no full-fit or parallelism claim.
