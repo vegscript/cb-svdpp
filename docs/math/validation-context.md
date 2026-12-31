@@ -57,3 +57,39 @@ Both isolated kernels pass the timing rule. Peak RSS covers the whole
 process including both implementations. Load was high. These intervals
 describe variation within one session and exclude variation across hosts.
 The experiment measures neither fitting time nor quality.
+
+## Pair scoring with resident contexts
+
+After both caches are built, score each validation pair in its original
+position. For context z, mixed item vector v and biases b, compute
+
+    ((mean + b_u) + b_i) + sum_d z[u,d] v[i,d].
+
+The previous NumPy path gathers two blocks of rows, multiplies in
+place, then reduces each row. At rank 96 each 20M validation pass
+materializes 2 × 2,000,026 × 96 × 8 bytes of gathered values in total,
+about 3.07 GB of writes across many small blocks. This is neither peak
+memory nor measured DRAM traffic. A paired implementation can read both
+tables directly with constant extra space per score.
+
+For the study ranks keep eight independent sums over dimensions with
+the same residue modulo eight. Combine adjacent lanes, then adjacent
+pairs, then both halves. For ranks above 128 first split at the largest
+multiple of eight at or below half the rank, reduce each segment by
+this rule and add the two results. The segments and lanes partition
+the coordinates, so each product occurs once. Preserve double precision,
+separate products and additions and the order of the bias terms. Limit
+this path to positive multiples of eight through 256. Other ranks keep
+the reference. This tree is chosen to reproduce the contiguous NumPy
+reduction used in this environment. The algebra alone cannot prove
+byte equality on every build.
+
+Before adoption compare all supported ranks to the NumPy reference
+byte for byte with both bias precisions, repeated pairs, cancellation
+and empty inputs. Reject malformed indices and inconsistent shapes.
+Verify fitted trajectories, reloads and the grouped 100K seed-1 runs
+against revision `c1c8c65`. Repeat the 1M and 20M protocol above with
+both caches and paired IDs resident. Include result allocation and
+native bounds checks. Exclude clipping, input preparation and hashing.
+Require the same raw validation hashes as `6adbf03` and the same
+paired timing thresholds for both releases.
