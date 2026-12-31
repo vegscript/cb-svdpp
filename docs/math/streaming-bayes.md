@@ -391,3 +391,22 @@ study's balanced warmups, ten measured pairs and speed threshold
 for each release. The combined peak RSS cannot establish a memory
 advantage for either arm. A change to the default training code
 would also require long-chain validation and full-size measurements.
+
+### Paired representation results
+
+Run `python -m scripts.benchmark_blocks --relations ml100k` and
+substitute `ml1m` for the larger release. At `39d2b21` on U300 CPU 1
+all [pairs](../relation-timings.csv) passed the raw score check. The
+first two timing columns give separate medians in milliseconds. Ratios
+and 95% bootstrap intervals use within-pair wall times.
+
+| Release | CSR wall / CPU | Blocks wall / CPU | Blocks / CSR | Load | Peak MiB | Max score error |
+|---|---:|---:|---:|---:|---:|---:|
+| 100K | 1021.94 / 942.98 | 1157.81 / 1075.45 | 1.1178 [1.0672, 1.1708] | 20.45–22.59 | 261.30 | 2.66e−15 |
+| 1M | 3771.85 / 3310.24 | 2864.53 / 2558.41 | 0.7754 [0.7469, 0.8418] | 20.63–22.38 | 402.73 | 3.55e−15 |
+
+The eight-sweep 100K workload was slower with blocks. The one-sweep
+1M workload passed the timing threshold with a median reduction of
+22.5%. Both release and sweep count changed, so the two ratios alone
+cannot identify a size effect. Measure 100K again with one sweep,
+keeping all other settings and checks fixed. Keep CSR as the reference.

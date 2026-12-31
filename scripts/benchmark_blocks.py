@@ -179,7 +179,7 @@ def sparse_design(dataset):
     return dict(dataset=dataset, split_seed=seed, rows=len(split.train), **result)
 
 
-def relation_blocks(dataset):
+def relation_blocks(dataset, *, sweeps=None):
     from myfm import RelationBlock
     from scipy.sparse import eye
 
@@ -187,7 +187,8 @@ def relation_blocks(dataset):
 
     split, seed = training_split(dataset)
     valid = design(split.validation)
-    sweeps = {"ml100k": 8, "ml1m": 1}[dataset]
+    if sweeps is None:
+        sweeps = {"ml100k": 8, "ml1m": 1}[dataset]
     trial = BayesianTrial(iterations=sweeps, retained=1)
 
     def fit(train, blocks):
@@ -237,7 +238,10 @@ def main():
     for flag in ("--grouping", "--contexts", "--scoring", "--design", "--parallel"):
         modes.add_argument(flag, choices=["ml1m", "ml20m", "ml32m"])
     modes.add_argument("--relations", choices=["ml100k", "ml1m"])
+    parser.add_argument("--sweeps", type=int, choices=[1, 8], help="override sweep count for --relations")
     options = parser.parse_args()
+    if options.sweeps is not None and not options.relations:
+        parser.error("--sweeps requires --relations")
     cpus = sorted(os.sched_getaffinity(0))
     if options.parallel:
         if not 2 <= len(cpus) <= 20:
@@ -246,7 +250,7 @@ def main():
     elif len(cpus) != 1:
         parser.error("pin one CPU for serial measurements")
     elif options.relations:
-        results = [("relations", relation_blocks(options.relations))]
+        results = [("relations", relation_blocks(options.relations, sweeps=options.sweeps))]
     elif options.grouping:
         results = [("grouping", grouping(options.grouping))]
     elif options.design:
