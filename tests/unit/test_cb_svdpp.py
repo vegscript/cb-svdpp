@@ -8,6 +8,7 @@ from recsys_lab.data.histories import build_user_cluster_count_index, build_user
 from recsys_lab.data.processed import RatingsData
 from recsys_lab.metrics import rmse
 from recsys_lab.models.cb_svdpp import CBSVDppConfig, CBSVDppRecommender
+from tests.support.cb_reference import reference_epoch
 
 
 def test_cb_svdpp_improves_over_global_mean_baseline() -> None:
@@ -211,7 +212,7 @@ def test_cb_svdpp_fit_accepts_precomputed_indices_without_changing_result() -> N
     )
 
 
-def test_cb_svdpp_numba_kernel_matches_python_reference(monkeypatch: MonkeyPatch) -> None:
+def test_cb_svdpp_native_kernel_matches_python_reference(monkeypatch: MonkeyPatch) -> None:
     data = RatingsData(
         user_ids=np.asarray([0, 0, 1, 1, 2, 2, 3, 3, 0, 2, 1, 3], dtype=np.int32),
         item_ids=np.asarray([0, 1, 1, 2, 2, 3, 3, 4, 4, 0, 4, 1], dtype=np.int32),
@@ -252,12 +253,9 @@ def test_cb_svdpp_numba_kernel_matches_python_reference(monkeypatch: MonkeyPatch
             n_item_clusters=3,
         )
 
-    numba_model = make_model().fit(data)
+    native_model = make_model().fit(data)
 
-    def fail_kernel(*args: object, **kwargs: object) -> None:
-        raise RuntimeError("force python reference")
-
-    monkeypatch.setattr(cb_svdpp_module, "train_cb_svdpp_epoch_numba", fail_kernel)
+    monkeypatch.setattr(cb_svdpp_module, "_epoch", reference_epoch)
     python_model = make_model().fit(data)
 
     for field_name in (
@@ -271,13 +269,13 @@ def test_cb_svdpp_numba_kernel_matches_python_reference(monkeypatch: MonkeyPatch
         "implicit_cluster_factors",
     ):
         np.testing.assert_allclose(
-            getattr(numba_model, field_name),
+            getattr(native_model, field_name),
             getattr(python_model, field_name),
             rtol=1e-12,
             atol=1e-12,
         )
     np.testing.assert_allclose(
-        numba_model.predict_dataset(data, clip=False),
+        native_model.predict_dataset(data, clip=False),
         python_model.predict_dataset(data, clip=False),
         rtol=1e-12,
         atol=1e-12,

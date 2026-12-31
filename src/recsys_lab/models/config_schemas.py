@@ -121,6 +121,7 @@ class BiasedMFModelProfile(ModelProfileSchema):
 
 
 class SVDppModelProfile(ModelProfileSchema):
+    legacy_rng: bool = True
     expected_model_name: ClassVar[str] = "svdpp"
     training: SVDppTrainingSchema
 
@@ -136,6 +137,7 @@ class ASVDppModelProfile(ModelProfileSchema):
 
 
 class CBSVDppModelProfile(ModelProfileSchema):
+    legacy_rng: bool = True
     expected_model_name: ClassVar[str] = "cb_svdpp"
     training: CBSVDppTrainingSchema
     clustering: ClusteringSchema

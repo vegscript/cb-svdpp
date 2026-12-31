@@ -1,4 +1,51 @@
-# Does clustering help SVD++ predict movie ratings?
+# CB-SVD++
+
+A C++23 implementation of [Mirbakhsh and Ling's rating predictor](https://www.csd.uwo.ca/~xling/papers/RecSys13.pdf)
+with a Python interface. One fixed weight mixes individual and cluster
+factors for users, items and implicit feedback. The [model specification](docs/math/models/cb_svdpp.md)
+spells out the choices left open by the paper.
+
+## Build and verify
+
+Use Python 3.10 or later, a C++23 compiler and [uv](https://docs.astral.sh/uv/).
+
+```sh
+uv sync --extra dev --locked
+uv run --no-sync pytest -q tests/unit/test_cb_math.py tests/unit/test_cb_svdpp.py
+uv run --no-sync pytest -q
+```
+
+After C++ edits, repeat the sync with `--reinstall-package recsys-paper-lab`.
+The [Float64 reference](tests/support/cb_reference.py) differentiates the
+loss over individual history items. Tests compare central differences,
+one native update, complete epochs and the reduction to SVD++.
+
+Given a training split `train` of type [RatingsData](src/recsys_lab/data/processed.py),
+fit the clusters once and pass their assignments to the predictor.
+
+```python
+from pathlib import Path
+from recsys_lab.clustering.latent_kmeans import induce_train_only_clusters
+from recsys_lab.models.biased_mf import BiasedMFConfig
+from recsys_lab.models.cb_svdpp import CBSVDppConfig, CBSVDppRecommender
+
+groups = induce_train_only_clusters(
+    train, induction_config=BiasedMFConfig(seed=1), algorithm="kmeans",
+    n_user_clusters=80, n_item_clusters=80, kmeans_n_init=10,
+)
+model = CBSVDppRecommender(
+    CBSVDppConfig(alpha=0.1, seed=1), user_clusters=groups.user_clusters,
+    item_clusters=groups.item_clusters, n_user_clusters=80, n_item_clusters=80,
+).fit(train)
+model.save(Path("artifacts/local/model.npz"))
+score = CBSVDppRecommender.load(Path("artifacts/local/model.npz")).predict(0, 0)
+```
+
+Snapshots contain training histories and internal IDs. Keep them private and
+use the same ID mappings when scoring. Treat model arrays as immutable
+during training and after fitting.
+
+## Does clustering help predict movie ratings?
 
 SVD++ uses the movies a person has rated as a signal about their preferences.
 CB-SVD++ also lets users and movies share information with others in their
@@ -8,7 +55,7 @@ similar viewers might help. It could also blur individual preferences.
 On MovieLens 100K the tuned CB-SVD++ model reduced test RMSE by **0.005047**
 compared with tuned SVD++. How much of that difference came from clustering?
 
-## Two experiments on MovieLens 100K
+## Historical experiments on MovieLens 100K
 
 ### Comparing tuned models
 
@@ -44,38 +91,28 @@ above, so the scores belong to separate comparisons.
 
 Mean validation RMSE ranged from 0.956612 to 0.957145 even with clustering
 switched off. How can the cluster count matter at zero weight? The
-[training loop](src/recsys_lab/models/cb_svdpp.py) uses one random generator
+original training loop used one random generator
 to initialize factors and shuffle ratings. Larger cluster tables consume more
 random draws before the first shuffle. Even with the same seed, the optimizer
 can see ratings in a different order.
 
 ## Try the control experiment
 
-With [uv](https://docs.astral.sh/uv/) installed, run these commands from the
-repository root. The tests generate their own ratings and need no MovieLens files.
+Run `uv run --no-sync pytest -q -s tests/unit/test_cluster_ablation.py`.
+The [control](tests/unit/test_cluster_ablation.py) compares two and three
+clusters on nine synthetic ratings. The Python API now draws cluster
+initialization and rating order from independent random streams.
+Existing YAML profiles retain the historical stream unless they specify
+`legacy_rng: false` at the top level.
 
-```sh
-uv sync --extra dev --locked
-uv run --no-sync recsys-lab bootstrap-check
-uv run --no-sync pytest -q -s tests/unit/test_cluster_ablation.py
-uv run --no-sync pytest -q tests/integration/test_unified_pipeline_smoke_all_models.py
-```
-
-The [control](tests/unit/test_cluster_ablation.py) trains on nine ratings with
-two and three clusters. It records the order of the ratings in the first
-run and replays it in the second. The table shows the largest absolute
-difference between the two models' predictions on those nine ratings.
-
-| Cluster weight | Order of ratings | Maximum difference |
+| Cluster weight | Random streams | Maximum prediction difference |
 | ---: | --- | ---: |
-| 0 | Default shuffle, same seed | 0.003210 |
-| 0 | Identical order | 0.000000 |
-| 0.05 | Identical order | 0.012487 |
+| 0 | Historical | 0.003210 |
+| 0 | Independent | 0.000000 |
+| 0.05 | Independent | 0.007480 |
 
-This explains how scores *can* differ at zero weight. The last row shows that
-the predictions respond to clustering. To measure whether they improve, the
-next comparison should vary only `alpha` within each MovieLens split and
-model seed, then report paired differences in held-out RMSE.
+Changing the assignments affects predictions at positive weight. Whether
+the change improves accuracy requires a paired held-out comparison.
 
 ## Data and methods
 

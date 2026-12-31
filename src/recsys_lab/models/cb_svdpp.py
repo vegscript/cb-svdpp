@@ -1,10 +1,13 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+import json
+from dataclasses import asdict, dataclass
+from pathlib import Path
 from time import perf_counter
 
 import numpy as np
 
+from recsys_lab._native import epoch as _epoch
 from recsys_lab.data.histories import (
     UserClusterCountIndex,
     UserHistoryIndex,
@@ -15,7 +18,15 @@ from recsys_lab.data.histories import (
 )
 from recsys_lab.data.processed import RatingsData
 from recsys_lab.models.inference import build_user_context_cache
-from recsys_lab.models.kernels import train_cb_svdpp_epoch_numba
+
+
+def _ids(values: np.ndarray, limit: int) -> np.ndarray:
+    ids = np.asarray(values)
+    if ids.ndim != 1 or ids.dtype.kind not in "iu" or not 0 < limit <= 2**31:
+        raise ValueError("expected one-dimensional integer IDs and a positive int32 address space")
+    if ids.size and (ids.min() < 0 or ids.max() >= limit):
+        raise ValueError("ID outside table")
+    return np.ascontiguousarray(ids, dtype=np.int32)
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,6 +43,7 @@ class CBSVDppConfig:
     lambda_yC: float = 0.02
     alpha: float = 0.10
     seed: int = 42
+    legacy_rng: bool = False
     init_std: float = 0.1
     dtype: str = "float32"
     implicit_policy: str = "ratings_as_implicit"
@@ -49,8 +61,8 @@ class CBSVDppRecommender:
     ) -> None:
         self.config = config
         self.is_fitted = False
-        self.user_clusters = np.asarray(user_clusters, dtype=np.int32)
-        self.item_clusters = np.asarray(item_clusters, dtype=np.int32)
+        self.user_clusters = _ids(user_clusters, n_user_clusters)
+        self.item_clusters = _ids(item_clusters, n_item_clusters)
         self.n_user_clusters = int(n_user_clusters)
         self.n_item_clusters = int(n_item_clusters)
         self.global_mean = 0.0
@@ -70,127 +82,40 @@ class CBSVDppRecommender:
         self._user_context_cache: np.ndarray | None = None
         self._mixed_item_factors_cache: np.ndarray | None = None
 
+    training_backend_effective = "cpp23"
+
     def _parameter_dtype(self) -> np.dtype:
         if self.config.dtype not in {"float32", "float64"}:
             raise ValueError("cb_svdpp dtype must be 'float32' or 'float64'")
         return np.dtype(self.config.dtype)
 
-    def _validate_contracts(self, data: RatingsData) -> None:
+    def _validate_config(self) -> None:
+        for name, value in asdict(self.config).items():
+            if name.startswith("lambda_") or name in ("init_std", "learning_rate"):
+                if not np.isfinite(value) or value < 0:
+                    raise ValueError(f"{name} must be finite and nonnegative")
+        if self.config.epochs < 0 or self.config.latent_dim <= 0 or self.config.learning_rate <= 0:
+            raise ValueError("epochs must be nonnegative, latent_dim and learning_rate must be positive")
         if self.config.implicit_policy != "ratings_as_implicit":
             raise ValueError("only implicit_policy='ratings_as_implicit' is currently supported")
         if not 0.0 <= self.config.alpha <= 1.0:
             raise ValueError("alpha must be in the closed interval [0, 1]")
-        if self.user_clusters.shape[0] != data.n_users:
-            raise ValueError("user cluster assignments do not match dataset n_users")
-        if self.item_clusters.shape[0] != data.n_items:
-            raise ValueError("item cluster assignments do not match dataset n_items")
-        if self.n_user_clusters <= 0 or self.n_item_clusters <= 0:
-            raise ValueError("cluster counts must be positive")
 
-    def _train_epoch_python(
-        self,
-        order: np.ndarray,
-        user_ids: np.ndarray,
-        item_ids: np.ndarray,
-        ratings: np.ndarray,
-        *,
-        parameter_dtype: np.dtype,
-    ) -> None:
+    def _validate_contracts(self, data: RatingsData) -> None:
+        self._validate_config()
         if (
-            self.user_bias is None
-            or self.item_bias is None
-            or self.user_factors is None
-            or self.item_factors is None
-            or self.implicit_factors is None
-            or self.user_cluster_factors is None
-            or self.item_cluster_factors is None
-            or self.implicit_cluster_factors is None
-            or self.user_histories is None
-            or self.user_cluster_histories is None
+            not len(data)
+            or not np.isfinite([data.rating_min, data.rating_max]).all()
+            or data.rating_min > data.rating_max
         ):
-            raise RuntimeError("model parameters are not initialized")
-
-        alpha = float(self.config.alpha)
-        one_minus_alpha = 1.0 - alpha
-
-        for idx in order:
-            user_id = int(user_ids[idx])
-            item_id = int(item_ids[idx])
-            rating = float(ratings[idx])
-
-            user_cluster_id = int(self.user_clusters[user_id])
-            item_cluster_id = int(self.item_clusters[item_id])
-            history_items = self.user_histories.items_for_user(user_id)
-            history_clusters = self.user_cluster_histories.clusters_for_user(user_id)
-            history_cluster_counts = self.user_cluster_histories.counts_for_user(user_id)
-            implicit_norm = float(self.user_histories.norms[user_id])
-
-            user_bias_old = self.user_bias[user_id]
-            item_bias_old = self.item_bias[item_id]
-            user_vector_old = self.user_factors[user_id].copy()
-            user_cluster_vector_old = self.user_cluster_factors[user_cluster_id].copy()
-            item_vector_old = self.item_factors[item_id].copy()
-            item_cluster_vector_old = self.item_cluster_factors[item_cluster_id].copy()
-
-            q_mix_old = one_minus_alpha * item_vector_old + alpha * item_cluster_vector_old
-            context = one_minus_alpha * user_vector_old + alpha * user_cluster_vector_old
-
-            if history_items.size > 0:
-                context += implicit_norm * one_minus_alpha * np.sum(self.implicit_factors[history_items], axis=0)
-            if history_clusters.size > 0:
-                context += (
-                    implicit_norm
-                    * alpha
-                    * np.sum(
-                        history_cluster_counts[:, None].astype(np.float64, copy=False)
-                        * self.implicit_cluster_factors[history_clusters].astype(np.float64, copy=False),
-                        axis=0,
-                    ).astype(parameter_dtype, copy=False)
-                )
-
-            prediction = float(self.global_mean + user_bias_old + item_bias_old + np.dot(q_mix_old, context))
-            error = rating - prediction
-
-            self.user_bias[user_id] = user_bias_old + self.config.learning_rate * (
-                error - self.config.lambda_b * user_bias_old
-            )
-            self.item_bias[item_id] = item_bias_old + self.config.learning_rate * (
-                error - self.config.lambda_b * item_bias_old
-            )
-            self.user_factors[user_id] = user_vector_old + self.config.learning_rate * (
-                error * one_minus_alpha * q_mix_old - self.config.lambda_p * user_vector_old
-            )
-            self.user_cluster_factors[user_cluster_id] = user_cluster_vector_old + (
-                self.config.learning_rate
-                * (error * alpha * q_mix_old - self.config.lambda_pC * user_cluster_vector_old)
-            )
-            self.item_factors[item_id] = item_vector_old + self.config.learning_rate * (
-                error * one_minus_alpha * context - self.config.lambda_q * item_vector_old
-            )
-            self.item_cluster_factors[item_cluster_id] = item_cluster_vector_old + (
-                self.config.learning_rate * (error * alpha * context - self.config.lambda_qC * item_cluster_vector_old)
-            )
-
-            if history_items.size > 0:
-                implicit_old = self.implicit_factors[history_items].copy()
-                implicit_update = self.config.learning_rate * error * implicit_norm * one_minus_alpha * q_mix_old
-                self.implicit_factors[history_items] = (
-                    implicit_old + implicit_update - (self.config.learning_rate * self.config.lambda_y * implicit_old)
-                )
-
-            if history_clusters.size > 0:
-                cluster_old = self.implicit_cluster_factors[history_clusters].copy()
-                cluster_update = (
-                    self.config.learning_rate
-                    * error
-                    * implicit_norm
-                    * alpha
-                    * history_cluster_counts[:, None].astype(np.float64, copy=False)
-                    * q_mix_old.astype(np.float64, copy=False)
-                ).astype(parameter_dtype, copy=False)
-                self.implicit_cluster_factors[history_clusters] = (
-                    cluster_old + cluster_update - (self.config.learning_rate * self.config.lambda_yC * cluster_old)
-                )
+            raise ValueError("expected nonempty training data with finite ordered rating bounds")
+        rows = data.row_indices
+        if rows is not None and (rows.min() < 0 or rows.max() >= len(data.base_ratings)):
+            raise ValueError("invalid training row")
+        if self.user_clusters.shape != (data.n_users,):
+            raise ValueError("user cluster assignments do not match dataset n_users")
+        if self.item_clusters.shape != (data.n_items,):
+            raise ValueError("item cluster assignments do not match dataset n_items")
 
     def fit(
         self,
@@ -199,11 +124,19 @@ class CBSVDppRecommender:
         user_histories: UserHistoryIndex | None = None,
         user_cluster_histories: UserClusterCountIndex | None = None,
     ) -> "CBSVDppRecommender":
+        self.is_fitted = False
         self._validate_contracts(data)
         rng = np.random.default_rng(self.config.seed)
+        # Historical runs shared one stream. New runs pair shuffles across ranks and cluster counts.
+        cluster_rng = rng if self.config.legacy_rng else np.random.default_rng([self.config.seed, 1])
+        shuffle = rng if self.config.legacy_rng else np.random.default_rng([self.config.seed, 2])
         parameter_dtype = self._parameter_dtype()
 
+        user_ids = _ids(data.base_user_ids, data.n_users)
+        item_ids = _ids(data.base_item_ids, data.n_items)
         self.global_mean = data.effective_ratings_mean()
+        if not np.isfinite(self.global_mean):
+            raise ValueError("non-finite training mean")
         self.rating_min = data.rating_min
         self.rating_max = data.rating_max
         self.user_bias = np.zeros(data.n_users, dtype=parameter_dtype)
@@ -217,13 +150,13 @@ class CBSVDppRecommender:
         self.implicit_factors = rng.normal(
             0.0, self.config.init_std, size=(data.n_items, self.config.latent_dim)
         ).astype(parameter_dtype, copy=False)
-        self.user_cluster_factors = rng.normal(
+        self.user_cluster_factors = cluster_rng.normal(
             0.0, self.config.init_std, size=(self.n_user_clusters, self.config.latent_dim)
         ).astype(parameter_dtype, copy=False)
-        self.item_cluster_factors = rng.normal(
+        self.item_cluster_factors = cluster_rng.normal(
             0.0, self.config.init_std, size=(self.n_item_clusters, self.config.latent_dim)
         ).astype(parameter_dtype, copy=False)
-        self.implicit_cluster_factors = rng.normal(
+        self.implicit_cluster_factors = cluster_rng.normal(
             0.0, self.config.init_std, size=(self.n_item_clusters, self.config.latent_dim)
         ).astype(parameter_dtype, copy=False)
         if user_histories is None:
@@ -242,61 +175,108 @@ class CBSVDppRecommender:
             self.user_cluster_histories = user_cluster_histories
 
         order = data.training_row_indices()
-        user_ids = data.base_user_ids
-        item_ids = data.base_item_ids
-        ratings = data.base_ratings.astype(parameter_dtype, copy=False)
+        ratings = np.ascontiguousarray(data.base_ratings, dtype=parameter_dtype)
         self.epoch_durations_seconds = []
         self._user_context_cache = None
         self._mixed_item_factors_cache = None
 
         for _ in range(self.config.epochs):
             epoch_started = perf_counter()
-            rng.shuffle(order)
-            try:
-                train_cb_svdpp_epoch_numba(
-                    order,
-                    user_ids,
-                    item_ids,
-                    ratings,
-                    self.user_histories.indptr,
-                    self.user_histories.item_indices,
-                    self.user_histories.norms,
-                    self.user_cluster_histories.indptr,
-                    self.user_cluster_histories.cluster_ids,
-                    self.user_cluster_histories.counts,
-                    self.user_clusters,
-                    self.item_clusters,
-                    float(self.config.alpha),
-                    self.global_mean,
-                    self.config.learning_rate,
-                    self.config.lambda_b,
-                    self.config.lambda_p,
-                    self.config.lambda_q,
-                    self.config.lambda_y,
-                    self.config.lambda_pC,
-                    self.config.lambda_qC,
-                    self.config.lambda_yC,
-                    self.user_bias,
-                    self.item_bias,
-                    self.user_factors,
-                    self.item_factors,
-                    self.implicit_factors,
-                    self.user_cluster_factors,
-                    self.item_cluster_factors,
-                    self.implicit_cluster_factors,
-                )
-            except RuntimeError:
-                self._train_epoch_python(
-                    order,
-                    user_ids,
-                    item_ids,
-                    ratings,
-                    parameter_dtype=parameter_dtype,
-                )
+            shuffle.shuffle(order)
+            _epoch(self, order, user_ids, item_ids, ratings)
             self.epoch_durations_seconds.append(perf_counter() - epoch_started)
 
+        self._check_parameters()
         self.is_fitted = True
         return self
+
+    def _shapes(self) -> dict[str, tuple[int, ...]]:
+        u, i, k = len(self.user_clusters), len(self.item_clusters), self.config.latent_dim
+        return {
+            "user_bias": (u,),
+            "item_bias": (i,),
+            "user_factors": (u, k),
+            "item_factors": (i, k),
+            "implicit_factors": (i, k),
+            "user_cluster_factors": (self.n_user_clusters, k),
+            "item_cluster_factors": (self.n_item_clusters, k),
+            "implicit_cluster_factors": (self.n_item_clusters, k),
+        }
+
+    def _check_parameters(self) -> None:
+        for name, shape in self._shapes().items():
+            values = getattr(self, name)
+            if values.shape != shape or values.dtype != self._parameter_dtype() or not np.isfinite(values).all():
+                raise ValueError(f"invalid {name}")
+
+    def save(self, path: Path) -> None:
+        """Save the fitted predictor. Caches and derived history statistics are rebuilt on load."""
+        if not self.is_fitted or self.user_histories is None:
+            raise RuntimeError("cb_svdpp is not fitted")
+        with Path(path).open("wb") as stream:
+            np.savez(
+                stream,
+                version=1,
+                config=json.dumps(asdict(self.config)),
+                mean=self.global_mean,
+                bounds=[self.rating_min, self.rating_max],
+                user_clusters=self.user_clusters,
+                item_clusters=self.item_clusters,
+                indptr=self.user_histories.indptr,
+                items=self.user_histories.item_indices,
+                **{name: getattr(self, name) for name in self._shapes()},
+            )
+
+    @classmethod
+    def load(cls, path: Path) -> CBSVDppRecommender:
+        with np.load(path, allow_pickle=False) as archive:
+            if archive["version"].item() != 1:
+                raise ValueError("unsupported CB-SVD++ format")
+            pc, qc = archive["user_cluster_factors"], archive["item_cluster_factors"]
+            model = cls(
+                CBSVDppConfig(**json.loads(archive["config"].item())),
+                user_clusters=archive["user_clusters"],
+                item_clusters=archive["item_clusters"],
+                n_user_clusters=len(pc),
+                n_item_clusters=len(qc),
+            )
+            model._validate_config()
+            model.global_mean = float(archive["mean"].item())
+            model.rating_min, model.rating_max = map(float, archive["bounds"])
+            if (
+                not np.isfinite([model.global_mean, model.rating_min, model.rating_max]).all()
+                or model.rating_min > model.rating_max
+            ):
+                raise ValueError("invalid rating metadata")
+            model.user_cluster_factors, model.item_cluster_factors = pc, qc
+            for name in model._shapes():
+                if getattr(model, name) is None:
+                    setattr(model, name, archive[name])
+            model._check_parameters()
+            ptr, items = archive["indptr"], _ids(archive["items"], len(model.item_clusters))
+        if (
+            ptr.dtype != np.int64
+            or ptr.shape != (len(model.user_clusters) + 1,)
+            or ptr[0] != 0
+            or ptr[-1] != len(items)
+            or np.any(ptr[1:] < ptr[:-1])
+        ):
+            raise ValueError("invalid history offsets")
+        counts = np.diff(ptr)
+        if np.any(counts > len(model.item_clusters)):
+            raise ValueError("invalid history counts")
+        for start, end in zip(ptr[:-1], ptr[1:], strict=True):
+            row = items[start:end]
+            if np.any(row[1:] <= row[:-1]):
+                raise ValueError("expected sorted unique history items")
+        norms = np.zeros(len(counts), dtype=model._parameter_dtype())
+        np.divide(1.0, np.sqrt(counts), out=norms, where=counts > 0)
+        model.user_histories = UserHistoryIndex(ptr, items, counts.astype(np.int32), norms)
+        model.user_cluster_histories = build_user_cluster_count_index(
+            model.user_histories, model.item_clusters, n_clusters=model.n_item_clusters
+        )
+        model.is_fitted = True
+        return model
 
     def _compute_user_context(self, user_id: int) -> np.ndarray:
         if (
@@ -370,24 +350,7 @@ class CBSVDppRecommender:
         return self._ensure_user_context_cache()[user_id]
 
     def predict(self, user_id: int, item_id: int, *, clip: bool = True) -> float:
-        if not self.is_fitted:
-            raise RuntimeError("cb_svdpp is not fitted")
-        if (
-            self.user_bias is None
-            or self.item_bias is None
-            or self.item_factors is None
-            or self.item_cluster_factors is None
-        ):
-            raise RuntimeError("model parameters are not initialized")
-
-        item_vector = self._ensure_mixed_item_factors_cache()[item_id]
-        context = self._ensure_user_context_cache()[user_id]
-        prediction = float(
-            self.global_mean + self.user_bias[user_id] + self.item_bias[item_id] + np.dot(context, item_vector)
-        )
-        if clip:
-            prediction = float(np.clip(prediction, self.rating_min, self.rating_max))
-        return prediction
+        return float(self.predict_many(np.array([user_id]), np.array([item_id]), clip=clip)[0])
 
     def predict_many(
         self,
@@ -407,9 +370,11 @@ class CBSVDppRecommender:
         ):
             raise RuntimeError("model parameters are not initialized")
 
-        users = np.asarray(user_ids, dtype=np.int64)
+        users = _ids(user_ids, len(self.user_clusters))
+        items = _ids(item_ids, len(self.item_clusters))
+        if users.shape != items.shape:
+            raise ValueError("expected paired user and item IDs")
         contexts = self._ensure_user_context_cache()[users]
-        items = np.asarray(item_ids, dtype=np.int64)
         mixed_item_factors = self._ensure_mixed_item_factors_cache()[items]
 
         predictions = (

@@ -1,0 +1,127 @@
+#include <nanobind/nanobind.h>
+#include <nanobind/ndarray.h>
+
+#include <cmath>
+#include <cstdint>
+#include <stdexcept>
+#include <vector>
+
+namespace nb = nanobind;
+
+namespace {
+using Id = std::int32_t;
+using Offset = std::int64_t;
+
+template <class T, int N = 1>
+using Array = nb::ndarray<nb::numpy, T, nb::ndim<N>, nb::c_contig, nb::device::cpu>;
+
+template <class T, int N = 1>
+Array<T, N> field(nb::handle owner, const char* name) {
+    // Conversions would silently discard updates to a temporary array.
+    return nb::cast<Array<T, N>>(owner.attr(name), false);
+}
+
+void require(bool ok, const char* message) {
+    if (!ok) throw std::invalid_argument(message);
+}
+
+void check_ids(const Array<const Id>& ids, size_t limit) {
+    for (size_t j = 0; j < ids.size(); ++j)
+        require(size_t(ids(j)) < limit, "index outside factor table");
+}
+
+void check_history(const Array<const Offset>& ptr, const Array<const Id>& ids,
+                   size_t users, size_t items) {
+    require(ptr.size() == users + 1 && ptr(0) == 0 && size_t(ptr(users)) == ids.size(),
+            "invalid history offsets");
+    for (size_t u = 0; u < users; ++u)
+        require(ptr(u) <= ptr(u + 1), "decreasing history offsets");
+    check_ids(ids, items);
+}
+
+// One rating at a time. Both mixed vectors are snapshots of the pre-update state.
+template <class T>
+void epoch(nb::handle model, Array<const Offset> order, Array<const Id> users,
+           Array<const Id> items, Array<const T> ratings) {
+    auto history = model.attr("user_histories");
+    auto groups = model.attr("user_cluster_histories");
+    auto h = field<const Offset>(history, "indptr");
+    auto j = field<const Id>(history, "item_indices");
+    auto norm = field<const T>(history, "norms");
+    auto g = field<const Offset>(groups, "indptr");
+    auto c = field<const Id>(groups, "cluster_ids");
+    auto count = field<const Id>(groups, "counts");
+    auto uc = field<const Id>(model, "user_clusters");
+    auto ic = field<const Id>(model, "item_clusters");
+    auto bu = field<T>(model, "user_bias"), bi = field<T>(model, "item_bias");
+    auto p = field<T, 2>(model, "user_factors"), pc = field<T, 2>(model, "user_cluster_factors");
+    auto q = field<T, 2>(model, "item_factors"), qc = field<T, 2>(model, "item_cluster_factors");
+    auto y = field<T, 2>(model, "implicit_factors"), yc = field<T, 2>(model, "implicit_cluster_factors");
+    const auto k = p.shape(1);
+    require(k && q.shape(1) == k && pc.shape(1) == k && qc.shape(1) == k &&
+            y.shape(1) == k && yc.shape(1) == k, "inconsistent factor dimensions");
+    require(p.shape(0) == uc.size() && bu.size() == uc.size() && norm.size() == uc.size() &&
+            q.shape(0) == ic.size() && bi.size() == ic.size() && y.shape(0) == ic.size() &&
+            qc.shape(0) == yc.shape(0) && count.size() == c.size(), "inconsistent model dimensions");
+    require(users.size() == ratings.size() && items.size() == ratings.size(), "inconsistent ratings");
+    check_history(h, j, uc.size(), ic.size());
+    check_history(g, c, uc.size(), yc.shape(0));
+    check_ids(uc, pc.shape(0));
+    check_ids(ic, qc.shape(0));
+
+    auto config = model.attr("config");
+    auto get = [&](const char* key) { return nb::cast<double>(config.attr(key)); };
+    const double mean = nb::cast<double>(model.attr("global_mean"));
+    const double a = get("alpha"), b = 1 - a, lr = get("learning_rate");
+    const double lb = get("lambda_b"), lp = get("lambda_p"), lq = get("lambda_q"), ly = get("lambda_y");
+    const double lpc = get("lambda_pC"), lqc = get("lambda_qC"), lyc = get("lambda_yC");
+
+    nb::gil_scoped_release release;
+    std::vector<T> z(k), v(k);
+    auto add = [&](const T* row, double weight) {
+        for (size_t d = 0; d < k; ++d) z[d] += weight * row[d];
+    };
+    auto update = [&](T* row, const T* direction, double scale, double penalty) {
+        for (size_t d = 0; d < k; ++d)
+            row[d] += lr * (scale * direction[d] - penalty * row[d]);
+    };
+
+    for (size_t t = 0; t < order.size(); ++t) {
+        const size_t r = order(t);
+        require(r < ratings.size(), "rating index out of bounds");
+        const size_t u = users(r), i = items(r);
+        require(u < uc.size() && i < ic.size(), "rating ID out of bounds");
+        const size_t x = uc(u), w = ic(i);
+        const double n = norm(u);
+        for (size_t d = 0; d < k; ++d) {
+            v[d] = b * q(i, d) + a * qc(w, d);
+            z[d] = b * p(u, d) + a * pc(x, d);
+        }
+        for (Offset m = h(u); m < h(u + 1); ++m) add(&y(j(m), 0), n * b);
+        for (Offset m = g(u); m < g(u + 1); ++m) add(&yc(c(m), 0), n * a * count(m));
+
+        double prediction = mean + bu(u) + bi(i);
+        for (size_t d = 0; d < k; ++d) prediction += v[d] * z[d];
+        const double e = ratings(r) - prediction;
+        if (!std::isfinite(e)) throw std::domain_error("non-finite training residual");
+        bu(u) += lr * (e - lb * bu(u));
+        bi(i) += lr * (e - lb * bi(i));
+        update(&p(u, 0), v.data(), e * b, lp);
+        update(&pc(x, 0), v.data(), e * a, lpc);
+        update(&q(i, 0), z.data(), e * b, lq);
+        update(&qc(w, 0), z.data(), e * a, lqc);
+        for (Offset m = h(u); m < h(u + 1); ++m) update(&y(j(m), 0), v.data(), e * n * b, ly);
+        for (Offset m = g(u); m < g(u + 1); ++m)
+            update(&yc(c(m), 0), v.data(), e * n * a * count(m), lyc);
+    }
+}
+} // namespace
+
+NB_MODULE(_native, m) {
+    auto bind = [&](auto fn) {
+        m.def("epoch", fn, nb::arg("model"), nb::arg("order").noconvert(),
+              nb::arg("users").noconvert(), nb::arg("items").noconvert(), nb::arg("ratings").noconvert());
+    };
+    bind(&epoch<float>);
+    bind(&epoch<double>);
+}

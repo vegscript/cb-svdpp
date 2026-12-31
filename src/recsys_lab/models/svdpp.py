@@ -29,6 +29,7 @@ class SVDppConfig:
     dtype: str = "float32"
     implicit_policy: str = "ratings_as_implicit"
     training_backend: str = "auto"
+    legacy_rng: bool = True
 
 
 class SVDppRecommender:
@@ -132,6 +133,7 @@ class SVDppRecommender:
         self._validate_policy()
         requested_backend = self._validate_training_backend()
         rng = np.random.default_rng(self.config.seed)
+        shuffle = rng if self.config.legacy_rng else np.random.default_rng([self.config.seed, 2])
         parameter_dtype = self._parameter_dtype()
 
         self.global_mean = data.effective_ratings_mean()
@@ -165,7 +167,7 @@ class SVDppRecommender:
 
         for _ in range(self.config.epochs):
             epoch_started = perf_counter()
-            rng.shuffle(order)
+            shuffle.shuffle(order)
             if requested_backend == "python":
                 self._train_epoch_python(
                     order,

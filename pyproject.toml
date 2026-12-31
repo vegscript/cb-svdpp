@@ -1,11 +1,11 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
-build-backend = "setuptools.build_meta"
+requires = ["scikit-build-core==1.2.1", "nanobind==3.1.0"]
+build-backend = "scikit_build_core.build"
 
 [project]
 name = "recsys-paper-lab"
 version = "0.1.0"
-description = "Modular research-grade scaffold for layered recommender system experiments."
+description = "SVD++ and clustering-based rating prediction with native CPU training."
 requires-python = ">=3.10"
 license = { file = "LICENSE" }
 dependencies = [
@@ -38,11 +38,10 @@ dev = [
 [project.scripts]
 recsys-lab = "recsys_lab.cli.main:app"
 
-[tool.setuptools]
-package-dir = {"" = "src"}
-
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.scikit-build]
+wheel.packages = ["src/recsys_lab"]
+build-dir = "build/{wheel_tag}"
+build.tool-args = ["-j2"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

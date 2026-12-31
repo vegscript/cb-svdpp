@@ -164,14 +164,21 @@ p_C[a(u)]<- p_C[a(u)]+ eta * (alpha       * e_ui * qmix_old - lambda_pC * pC_old
 
 for j in N(u):
     y_j      <- y_j      + eta * ((1 - alpha) * e_ui * norm_N(u) * qmix_old - lambda_y  * y_j)
-    y_C[b(j)]<- y_C[b(j)]+ eta * (alpha       * e_ui * norm_N(u) * qmix_old - lambda_yC * y_C[b(j)])
+for g in G(u):
+    m = count(j in N(u) with b(j) = g)
+    y_C[g] <- y_C[g] + eta * (alpha * m * e_ui * norm_N(u) * qmix_old - lambda_yC * y_C[g])
 ```
 
-Implementierungshinweis:
-
-- In der tatsaechlichen Implementierung muessen Mehrfachtreffer desselben
-  Cluster-Index innerhalb `N(u)` sauber aggregiert oder bewusst mehrfach
-  angewendet werden. Die gewaehlte Variante muss dokumentiert sein.
+Die Kettenregel liefert fuer jede Zeile w den Gradienten
+`-e_ui * d(r_hat_ui)/dw + lambda_w * w`. In z steht y_C[g] mit dem
+Koeffizienten `alpha * norm_N(u) * m`. Die Ableitung des Skalarprodukts
+nach dieser Zeile ist daher dieser Koeffizient mal qmix_old. Die Strafe
+enthaelt die Zeile genau einmal. Alle Ableitungen verwenden denselben
+Zustand vor dem Schritt. Bei alpha = 0 verschwinden die Clusterbeitraege
+aus Praediktor und individuellen Gradienten. Damit stimmt per Induktion
+jeder individuelle Schritt mit SVD++ ueberein, sofern Initialisierung,
+Regularisierung und Reihenfolge identisch sind. Die inaktiven Zeilen
+koennen weiter schrumpfen. Bei alpha = 1 bleiben die Biases individuell.
 
 ## 6. `cb_asvdpp`
 

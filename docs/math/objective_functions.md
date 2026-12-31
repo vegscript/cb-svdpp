@@ -177,16 +177,21 @@ r_hat_ui = mu + b_u + b_i + q_mix_i^T z_u_cb_svdpp
 Objective:
 
 ```text
-J_cb_svdpp =
-sum_{(u, i) in K_train} (r_ui - mu - b_u - b_i - q_mix_i^T z_u_cb_svdpp)^2
-+ lambda_b  * (sum_u b_u^2 + sum_i b_i^2)
-+ lambda_p  * sum_u ||p_u||_2^2
-+ lambda_q  * sum_i ||q_i||_2^2
-+ lambda_y  * sum_j ||y_j||_2^2
-+ lambda_pC * sum_a ||p_C[a]||_2^2
-+ lambda_qC * sum_b ||q_C[b]||_2^2
-+ lambda_yC * sum_b ||y_C[b]||_2^2
+G(u) = { b(j) : j in N(u) }
+J_cb_svdpp = sum_{(u,i,r) in train} 1/2 * [
+    (r - r_hat_ui)^2
+    + lambda_b * (b_u^2 + b_i^2)
+    + lambda_p * ||p_u||^2 + lambda_q * ||q_i||^2
+    + lambda_pC * ||p_C[a(u)]||^2 + lambda_qC * ||q_C[b(i)]||^2
+    + lambda_y * sum_{j in N(u)} ||y_j||^2
+    + lambda_yC * sum_{g in G(u)} ||y_C[g]||^2
+]
 ```
+
+Jede Beobachtung bestraft genau die beteiligten Parameterzeilen. Summiert
+ueber eine Epoche erhaelt jede Zeile damit ein Gewicht proportional zur
+Anzahl ihrer Zugriffe. Ein globaler L2-Term mit einem einheitlichen
+Gewicht je Zeile haette einen anderen Gradienten.
 
 Source status:
 

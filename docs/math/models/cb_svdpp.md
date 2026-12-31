@@ -12,7 +12,16 @@
 
 ## Source Grounding
 
-- Mirbakhsh and Ling 2013 Poster, clustering-based `SVD++`
+[Mirbakhsh and Ling (RecSys 2013), equation 3](https://www.csd.uwo.ca/~xling/papers/RecSys13.pdf)
+uses the same scalar for the three mixtures. We write the intercept as a fixed
+training mean plus two learned deviations. The printed equation has two biases
+without an explicit mean. The mean shifts the bias origin under regularization.
+The [objective](../objective_functions.md#6-cb_svdpp) and
+[SGD derivation](../update_rules.md#5-cb_svdpp) specify the remaining choices.
+N(u) is the set of distinct training items including i for a training example.
+The normalizer is zero for an empty history and the inverse square root of
+the set size otherwise. Training uses raw predictions. Clipping is optional
+at inference.
 
 ## Predictor
 

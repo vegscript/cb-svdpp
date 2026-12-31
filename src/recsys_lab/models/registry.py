@@ -193,6 +193,7 @@ class SVDppAdapter(ModelAdapter):
     ) -> SVDppConfig:
         training = profile.training
         return SVDppConfig(
+            legacy_rng=profile.legacy_rng,
             latent_dim=training.latent_dim,
             epochs=training.epochs,
             learning_rate=training.learning_rate,
@@ -351,6 +352,7 @@ class CBSVDppAdapter(ModelAdapter):
     ) -> CBSVDppConfig:
         training = profile.training
         return CBSVDppConfig(
+            legacy_rng=profile.legacy_rng,
             latent_dim=training.latent_dim,
             epochs=training.epochs,
             learning_rate=training.learning_rate,
