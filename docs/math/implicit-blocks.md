@@ -135,3 +135,33 @@ setup, each validation pass, checkpoint writes and final prediction.
 User order ran first in every pair under changing laptop load. These
 observations mix a change of optimizer with a change of kernel. They
 are not controlled kernel timings.
+
+### Paired kernel timing on the laptop
+
+Run `taskset -c 1 python -m scripts.benchmark_blocks` on a clean native
+build with numerical libraries limited to one thread. Revision `aaa20fc`,
+same 100K split and sorted order as the fixed-order check above. Each
+measurement starts with a fresh copy of the same initial state. Only
+the native epoch is timed. User grouping, validation, induction, copying
+and checkpointing are excluded. Both kernels process the same ratings
+in the same order. Across repeats each kernel gave identical parameter
+hashes for each model.
+
+[All observations](../block-timings.csv) include two warmup pairs per
+model, followed by ten measured pairs with five starts per kernel in
+random order. The ratio is the median of blocked / direct wall time
+within pairs. Its 95% percentile interval resamples those ten pairs
+30,000 times with seed 619. The wall and CPU columns are separate
+medians in milliseconds, direct then blocked.
+
+| Model | Wall (ms) | CPU (ms) | Paired ratio | 95% interval |
+|---|---:|---:|---:|---:|
+| SVD++ | 1107.53 / 67.22 | 971.70 / 59.40 | 0.0589 | [0.0508, 0.0721] |
+| CB-SVD++ | 1683.73 / 73.76 | 1369.89 / 63.38 | 0.0440 | [0.0379, 0.0525] |
+
+Both ratios meet the [timing rule](../scaling-study.md). No pairs
+failed. Peak process RSS reached 298.0 MiB across both models.
+The one-minute load average ranged from 19.38 to 20.52 on this shared
+six-thread laptop. These are local results for a contiguous user order.
+They do not estimate total fit time, performance on the workstation or
+speed on shuffled individual ratings.
