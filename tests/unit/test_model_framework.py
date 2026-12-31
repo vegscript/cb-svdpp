@@ -1056,3 +1056,21 @@ def _write_toy_device_config(tmp_path: Path) -> Path:
 def _write_yaml(path: Path, payload: dict[str, object]) -> Path:
     path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
     return path
+
+
+def test_induction_is_independent_of_target_training() -> None:
+    payload = yaml.safe_load(Path("configs/models/cb_svdpp.yaml").read_text())
+    payload["clustering"]["induction"] = {
+        **yaml.safe_load(Path("configs/models/biased_mf.yaml").read_text())["training"], "seed": 13,
+    }
+
+    def resolve():
+        adapter, profile = validate_model_config_payload(payload)
+        config = adapter.build_model_config(profile, model_seed=7, runtime_dtype="float32")
+        return adapter.build_induction_config(config, model_seed=7, model_profile=profile)
+
+    initial = resolve()
+    payload["training"]["learning_rate"] *= 2
+    assert resolve() == initial
+    payload["clustering"]["induction"]["seed"] += 1
+    assert resolve() != initial

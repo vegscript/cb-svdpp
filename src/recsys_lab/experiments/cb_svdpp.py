@@ -5,7 +5,6 @@ from typing import Any
 
 from recsys_lab.experiments.common import SplitConfig
 from recsys_lab.experiments.unified_runner import run_unified_experiment
-from recsys_lab.models.biased_mf import BiasedMFConfig
 from recsys_lab.models.cb_svdpp import CBSVDppConfig
 from recsys_lab.models.registry import CBSVDppAdapter, validate_model_config_payload
 from recsys_lab.utils.paths import discover_repo_root
@@ -27,14 +26,6 @@ def _build_cb_svdpp_config(
         model_seed=model_seed,
         runtime_dtype=runtime_dtype,
     )
-
-
-def _build_induction_config(
-    *,
-    cb_config: CBSVDppConfig,
-    model_seed: int,
-) -> BiasedMFConfig:
-    return CBSVDppAdapter.build_induction_config(cb_config, model_seed=model_seed)
 
 
 def run_cb_svdpp_experiment(

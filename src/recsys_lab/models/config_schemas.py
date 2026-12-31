@@ -86,7 +86,12 @@ class CBASVDppTrainingSchema(CBSVDppTrainingSchema):
     residual_weight_contract: ResidualWeightContract
 
 
+class InductionSchema(BiasedMFTrainingSchema):
+    seed: int = Field(ge=0)
+
+
 class ClusteringSchema(StrictSchema):
+    induction: InductionSchema | None = None
     n_user_clusters: int = Field(gt=0)
     n_item_clusters: int = Field(gt=0)
     alpha: float = Field(ge=0.0, le=1.0)

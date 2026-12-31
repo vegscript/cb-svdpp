@@ -19,7 +19,6 @@ from recsys_lab.experiments.benchmarking import (
 )
 from recsys_lab.experiments.cb_svdpp import (
     _build_cb_svdpp_config,
-    _build_induction_config,
     run_cb_svdpp_experiment,
 )
 from recsys_lab.experiments.common import (
@@ -285,16 +284,15 @@ def run_cb_svdpp_inference_cache_benchmark(
                 model_seed=model_seed,
                 runtime_dtype=runtime_dtype,
             )
-            induction_config = _build_induction_config(
-                cb_config=cb_config,
-                model_seed=model_seed,
-            )
-            _, validated_model_profile = validate_model_config_payload(
+            adapter, validated_model_profile = validate_model_config_payload(
                 benchmark_model_config,
                 expected_model_name="cb_svdpp",
             )
             if not isinstance(validated_model_profile, CBSVDppModelProfile):
                 raise TypeError("cb_svdpp inference benchmark requires a cb_svdpp model profile")
+            induction_config = adapter.build_induction_config(
+                cb_config, model_seed=model_seed, model_profile=validated_model_profile
+            )
             clustering_config = validated_model_profile.clustering
             cluster_artifacts = induce_train_only_clusters(
                 split.train,

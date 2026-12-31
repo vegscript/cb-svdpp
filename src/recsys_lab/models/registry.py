@@ -84,8 +84,30 @@ class ModelAdapter:
         raise NotImplementedError
 
     @classmethod
-    def build_induction_config(cls, model_config: object, *, model_seed: int) -> BiasedMFConfig | None:
-        return None
+    def build_induction_config(
+        cls, model_config: Any, *, model_seed: int, model_profile: ModelProfileSchema | None = None
+    ) -> BiasedMFConfig | None:
+        if not cls.requirements.needs_cluster_artifacts:
+            return None
+        if model_profile is not None:
+            if not isinstance(model_profile, (CBSVDppModelProfile, CBASVDppModelProfile)):
+                raise TypeError("induction requires a clustering profile")
+            induction = model_profile.clustering.induction
+            if induction is not None:
+                return BiasedMFConfig(**induction.model_dump())
+
+        # Historical profiles used the target's training settings for induction.
+        return BiasedMFConfig(
+            latent_dim=model_config.latent_dim,
+            epochs=model_config.epochs,
+            learning_rate=model_config.learning_rate,
+            lambda_b=model_config.lambda_b,
+            lambda_p=model_config.lambda_p,
+            lambda_q=model_config.lambda_q,
+            seed=model_seed,
+            init_std=model_config.init_std,
+            dtype=model_config.dtype,
+        )
 
     @classmethod
     def instantiate(cls, model_config: object, *, artifacts: FitArtifacts) -> object:
@@ -347,21 +369,6 @@ class CBSVDppAdapter(ModelAdapter):
         )
 
     @classmethod
-    def build_induction_config(cls, model_config: CBSVDppConfig, *, model_seed: int) -> BiasedMFConfig:
-        return BiasedMFConfig(
-            latent_dim=model_config.latent_dim,
-            epochs=model_config.epochs,
-            learning_rate=model_config.learning_rate,
-            lambda_b=model_config.lambda_b,
-            lambda_p=model_config.lambda_p,
-            lambda_q=model_config.lambda_q,
-            seed=model_seed,
-            init_std=model_config.init_std,
-            dtype=model_config.dtype,
-            training_backend="auto",
-        )
-
-    @classmethod
     def instantiate(cls, model_config: CBSVDppConfig, *, artifacts: FitArtifacts) -> CBSVDppRecommender:
         if artifacts.cluster_artifacts is None:
             raise ValueError("cb_svdpp requires cluster_artifacts")
@@ -434,21 +441,6 @@ class CBASVDppAdapter(ModelAdapter):
             dtype=runtime_dtype,
             implicit_policy=training.implicit_policy,
             residual_weight_contract=training.residual_weight_contract,
-        )
-
-    @classmethod
-    def build_induction_config(cls, model_config: CBASVDppConfig, *, model_seed: int) -> BiasedMFConfig:
-        return BiasedMFConfig(
-            latent_dim=model_config.latent_dim,
-            epochs=model_config.epochs,
-            learning_rate=model_config.learning_rate,
-            lambda_b=model_config.lambda_b,
-            lambda_p=model_config.lambda_p,
-            lambda_q=model_config.lambda_q,
-            seed=model_seed,
-            init_std=model_config.init_std,
-            dtype=model_config.dtype,
-            training_backend="auto",
         )
 
     @classmethod
