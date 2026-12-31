@@ -35,3 +35,25 @@ Require identical context and raw validation score hashes on each
 release, and byte-identical fixture results across precisions,
 endpoint weights, long histories and ranks with vector tails. Verify
 the training trajectory independently before adopting the change.
+
+## Paired observations
+
+Revision `e74bc04`, U300 CPU 1, two warmup and ten measured pairs per
+release. Run `python -m scripts.benchmark_blocks --contexts ml20m` or
+substitute `ml1m`. The [pair log](../context-timings.csv) includes
+warmups and order. Times below are separate medians in milliseconds.
+The ratio is the median of within-pair wall time ratios, with a paired
+95% bootstrap interval.
+
+| Release | NumPy wall / CPU | Native wall / CPU | Native / NumPy | Load range | Peak MiB |
+|---|---:|---:|---:|---:|---:|
+| 1M | 672.91 / 573.02 | 49.45 / 44.12 | 0.0683 [0.0630, 0.0756] | 19.41–19.88 | 288.46 |
+| 20M | 15444.42 / 12656.01 | 2079.45 / 1578.70 | 0.1271 [0.1065, 0.1367] | 17.55–20.17 | 1058.19 |
+
+All pairs completed. Within each release every context matched byte for
+byte. Context and raw prediction hashes matched the prior implementation
+at `6adbf03` for 100,020 and 2,000,026 validation rows respectively.
+Both isolated kernels pass the timing rule. Peak RSS covers the whole
+process including both implementations. Load was high. These intervals
+describe variation within one session and exclude variation across hosts.
+The experiment measures neither fitting time nor quality.

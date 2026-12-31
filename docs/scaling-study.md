@@ -105,6 +105,9 @@ median paired time ratio at most 0.90 and a paired 95% bootstrap upper bound
 below 1.00. Report run order, load, failures and peak memory. Interrupted
 runs cannot establish uninterrupted wall time.
 
+See the [validation context measurements](math/validation-context.md) for
+the cost of assembling user vectors before scoring.
+
 Keep a scalar reference. For exact optimizations compare parameter and
 prediction hashes at matched boundaries. For changed arithmetic freeze
 tolerances before measurement and check against float64. Changed SGD order
