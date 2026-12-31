@@ -23,6 +23,14 @@ All models used the same 99,996 held-out ratings. See the [individual
 runs and limitations](docs/classic-results.md), [selection curves](docs/classic-development.md)
 and [evaluation protocol](docs/classic-study.md).
 
+## CPU performance
+
+On one Intel U300 performance core the median time for the 1M benchmark
+fell from 98.76 to 55.93 seconds and peak RSS from 2,075 to 343 MiB.
+This workload includes cluster induction, one target epoch and scoring.
+All ten pairs produced identical parameter and prediction digests.
+See the [build flags, paired measurements and limitations](docs/classic-performance.md).
+
 ## Build and verify
 
 Use Python 3.10 or later, a C++23 compiler and [uv](https://docs.astral.sh/uv/).
