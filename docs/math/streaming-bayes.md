@@ -480,3 +480,28 @@ myFM path reproduced the reference SHA-256 above. Over all 64 draws
 the maximum differences were 8.89e−15 or less for raw scores, 7.11e−15
 for their running means and 2.23e−16 for clipped RMSE. The final raw
 hashes differed, as expected from the changed reduction.
+
+### Paired draw timings
+
+At `5b15188` on U300 CPU 1, use `python -m scripts.benchmark_blocks
+--draw ml100k` and repeat with `ml1m`. The [measurements](../draw-timings.csv)
+give individual calls, including both warmup pairs. The table shows
+medians in milliseconds and the paired wall-time ratio with its 95%
+bootstrap interval. RSS covers the whole process including the fit.
+
+| Release | myFM wall / CPU | Native wall / CPU | Native / myFM | Load | Peak MiB | Max raw error |
+|---|---:|---:|---:|---:|---:|---:|
+| 100K | 4.85 / 4.84 | 0.53 / 0.54 | 0.1038 [0.0918, 0.1161] | 26.53 | 259.49 | 5.33e−15 |
+| 1M | 127.35 / 80.51 | 18.34 / 12.89 | 0.1333 [0.1013, 0.1805] | 25.92–26.09 | 395.61 | 8.00e−15 |
+
+Both comparisons passed the timing threshold with no failed pairs.
+This is the time to score one draw on resident targets. Sweeps and
+other costs still enter every full fit. No speedup for complete fits
+or larger releases follows from these ratios.
+
+Before using the pair scorer in streamed validation and confirmation,
+compare every raw draw, prefix mean and clipped prefix RMSE to a
+separate myFM fit. Use the same error bounds as above on 100K
+(128 sweeps, last 64) and 1M (eight sweeps, last four), rank 32,
+split 1103 and seed 1. Check other ranks on the repeated-pair
+fixture. Retain the stored predictor as an independent reference.
