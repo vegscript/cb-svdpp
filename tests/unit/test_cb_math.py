@@ -150,3 +150,35 @@ def test_validation_curve_reproduces_each_training_prefix():
         assert rmse(valid.ratings, model.predict_dataset(valid)) == value
     np.testing.assert_array_equal(expected, model.predict_dataset(valid))
     np.testing.assert_array_equal(model.user_histories.item_indices, [0, 1, 3])
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_checkpoint_replays_exact_order_and_rejects_other_data(tmp_path, monkeypatch, legacy):
+    from dataclasses import replace
+
+    model, data = toy(repeats=5)
+    model.config = replace(model.config, epochs=4, legacy_rng=legacy)
+    model.fit(data, validation=data)
+    expected = {key: getattr(model, key).copy() for key in model._shapes()}
+    curve = model.validation_rmse.copy()
+    checkpoint = tmp_path / "progress.npz"
+    native = cb_svdpp._epoch
+
+    def interrupt(*args):
+        native(*args)
+        if len(model.epoch_durations_seconds) == 2:
+            raise RuntimeError("interrupted during third epoch")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(cb_svdpp, "_epoch", interrupt)
+        with pytest.raises(RuntimeError, match="third epoch"):
+            model.fit(data, validation=data, checkpoint=checkpoint)
+    assert not model.is_fitted
+    with np.load(checkpoint) as state:
+        assert len(state["seconds"]) == 2
+    with pytest.raises(ValueError, match="different training"):
+        model.fit(data.subset(np.arange(4), name="other"), validation=data, checkpoint=checkpoint)
+    model.fit(data, validation=data, checkpoint=checkpoint)
+    assert model.validation_rmse == curve
+    for name in expected:
+        np.testing.assert_array_equal(getattr(model, name), expected[name])

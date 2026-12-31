@@ -64,3 +64,16 @@ validation passes preclude treating these as speed comparisons. The
 release build uses the compiler's regular Release settings with floating
 point reassociation and contraction disabled. The binding generator would
 otherwise override Release with size optimization.
+
+## Recovery
+
+Re-run an interrupted command unchanged from the same clean checkout.
+After each complete SGD epoch the runner atomically replaces a private
+checkpoint. It verifies the trial manifest, configuration, NumPy version,
+input arrays, row selections, assignments and histories before loading
+the eight parameter blocks. Initialization and the completed shuffles
+are replayed in order. This reconstructs the exact next permutation
+without saving one extra row index per interaction. The runner keeps
+completed epoch times across attempts. Wall time in the final result
+covers the last invocation only. Exclude resumed trials from timing
+comparisons. A completed result is never overwritten.

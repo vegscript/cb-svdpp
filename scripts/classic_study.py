@@ -127,7 +127,7 @@ def run(args):
     target = split.test if args.confirm else split.validation
     trial = Trial(**json.loads(args.trial))
     out = args.output
-    out.mkdir(parents=True, exist_ok=False)
+    out.mkdir(parents=True, exist_ok=True)
     report = dict(
         command=sys.argv,
         machine=machine(),
@@ -146,14 +146,20 @@ def run(args):
         data_hashes=[fingerprint(a) for a in (data.user_ids, data.item_ids, data.ratings)],
         rows={s.name: [len(s), fingerprint(s.row_indices)] for s in (train, split.validation, split.test)},
     )
-    (out / "manifest.json").write_text(json.dumps(report, indent=2))
+    manifest_path = out / "manifest.json"
+    if (out / "result.json").exists():
+        raise FileExistsError("completed trial already exists")
+    if manifest_path.exists() and json.loads(manifest_path.read_text()) != report:
+        raise ValueError("cannot resume with a different manifest")
+    manifest_path.write_text(json.dumps(report, indent=2))
+    checkpoint = out / "progress.npz"
     start = perf_counter()
     if args.bayes:
         predictions = bayesian_mf(train, target, args.seed)
     else:
         model = trial.model(train, args.seed)
         report["induction_seconds"] = perf_counter() - start
-        model.fit(train, validation=None if args.confirm else target)
+        model.fit(train, validation=None if args.confirm else target, checkpoint=checkpoint)
         report["curve"] = model.validation_rmse
         report["epoch_seconds"] = model.epoch_durations_seconds
         predictions = model.predict_dataset(target)
@@ -167,7 +173,10 @@ def run(args):
     if args.confirm:
         np.savez(out / "errors.npz", users=target.user_ids, errors=predictions - target.ratings)
     payload = json.dumps(report, indent=2, allow_nan=False)
-    (out / "result.json").write_text(payload)
+    temporary = out / "result.tmp"
+    temporary.write_text(payload)
+    temporary.replace(out / "result.json")
+    checkpoint.unlink(missing_ok=True)
     print(out, report["rmse"], report["seconds"], flush=True)
 
 

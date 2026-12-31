@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -124,6 +125,7 @@ class CBSVDppRecommender:
         data: RatingsData,
         *,
         validation: RatingsData | None = None,
+        checkpoint: Path | None = None,
         user_histories: UserHistoryIndex | None = None,
         user_cluster_histories: UserClusterCountIndex | None = None,
     ) -> "CBSVDppRecommender":
@@ -184,7 +186,26 @@ class CBSVDppRecommender:
         self._user_context_cache = None
         self._mixed_item_factors_cache = None
 
-        for _ in range(self.config.epochs):
+        completed = 0
+        if checkpoint is not None:
+            signature = self._training_signature(data, validation)
+            if checkpoint.exists():
+                with np.load(checkpoint, allow_pickle=False) as state:
+                    if state["signature"].item() != signature:
+                        raise ValueError("checkpoint belongs to a different training problem")
+                    for name in self._shapes():
+                        setattr(self, name, state[name])
+                    self._check_parameters()
+                    self.validation_rmse = state["curve"].tolist()
+                    self.epoch_durations_seconds = state["seconds"].tolist()
+                completed = len(self.epoch_durations_seconds)
+                if completed > self.config.epochs or len(self.validation_rmse) != (completed if validation else 0):
+                    raise ValueError("inconsistent checkpoint progress")
+                # Recreate the permutation and generator together, including the legacy stream.
+                for _ in range(completed):
+                    shuffle.shuffle(order)
+
+        for _ in range(completed, self.config.epochs):
             epoch_started = perf_counter()
             shuffle.shuffle(order)
             _epoch(self, order, user_ids, item_ids, ratings)
@@ -194,10 +215,42 @@ class CBSVDppRecommender:
                 self._mixed_item_factors_cache = None
                 predictions = self._score(validation.user_ids, validation.item_ids, clip=True)
                 self.validation_rmse.append(rmse(validation.ratings, predictions))
+            if checkpoint is not None:
+                temporary = checkpoint.with_name(checkpoint.name + ".tmp")
+                with temporary.open("wb") as stream:
+                    np.savez(
+                        stream,
+                        signature=signature,
+                        curve=self.validation_rmse,
+                        seconds=self.epoch_durations_seconds,
+                        **{name: getattr(self, name) for name in self._shapes()},
+                    )
+                temporary.replace(checkpoint)
 
         self._check_parameters()
         self.is_fitted = True
         return self
+
+    def _training_signature(self, train: RatingsData, validation: RatingsData | None) -> str:
+        digest = hashlib.sha256(repr((self.config, self._shapes(), np.__version__)).encode())
+
+        def include(array: np.ndarray) -> None:
+            digest.update(repr((array.dtype.str, array.shape)).encode())
+            digest.update(np.ascontiguousarray(array))
+
+        for split in (train, validation):
+            if split is not None:
+                digest.update(repr((split.rating_min, split.rating_max)).encode())
+                for values in (split.base_user_ids, split.base_item_ids, split.base_ratings, split.row_indices):
+                    if values is not None:
+                        include(values)
+        include(self.user_clusters)
+        include(self.item_clusters)
+        assert self.user_histories is not None and self.user_cluster_histories is not None
+        h, g = self.user_histories, self.user_cluster_histories
+        for array in (h.indptr, h.item_indices, h.norms, g.indptr, g.cluster_ids, g.counts):
+            include(array)
+        return digest.hexdigest()
 
     def _shapes(self) -> dict[str, tuple[int, ...]]:
         u, i, k = len(self.user_clusters), len(self.item_clusters), self.config.latent_dim
