@@ -8,6 +8,7 @@
 #include <type_traits>
 #include <cmath>
 #include <cstdint>
+#include <future>
 #include <stdexcept>
 #include <tuple>
 #include <vector>
@@ -156,9 +157,24 @@ auto user_fields(nb::handle model, const Array<T, 2>& p) {
     return std::tuple{h, j, norm, g, c, count, uc, pc, y, yc};
 }
 
+// The caller owns the first range. Futures join on unwinding, including launch failure.
+template <class Process>
+void parallel_rows(size_t n, size_t threads, Process process) {
+    require(threads >= 1 && threads <= 20, "expected 1 to 20 inference threads");
+    threads = std::min(n, threads);
+    if (threads <= 1) return process(0, n);
+    auto boundary = [=](size_t j) { return j * (n / threads) + std::min(j, n % threads); };
+    std::vector<std::future<void>> jobs;
+    jobs.reserve(threads - 1);
+    for (size_t j = 1; j < threads; ++j)
+        jobs.push_back(std::async(std::launch::async, process, boundary(j), boundary(j + 1)));
+    process(0, boundary(1));
+    for (auto& job : jobs) job.get();
+}
+
 // Match the reference's separate double reductions, including their row order.
 template <class T>
-nb::object contexts(nb::handle model, Array<const T, 2> p) {
+nb::object contexts(nb::handle model, Array<const T, 2> p, size_t threads) {
     auto [h, j, norm, g, c, count, uc, pc, y, yc] = user_fields(model, p);
     const auto k = p.shape(1);
     const double a = nb::cast<double>(model.attr("config").attr("alpha")), b = 1 - a;
@@ -166,22 +182,24 @@ nb::object contexts(nb::handle model, Array<const T, 2> p) {
     auto z = nb::cast<Array<double, 2>>(output, false);
     {
         nb::gil_scoped_release release;
-        std::vector<double> items(k), groups(k);
-        for (size_t u = 0; u < uc.size(); ++u) {
-            std::fill(items.begin(), items.end(), 0);
-            std::fill(groups.begin(), groups.end(), 0);
-            for (Offset m = h(u); m < h(u + 1); ++m)
-                for (size_t d = 0; d < k; ++d) items[d] += y(j(m), d);
-            for (Offset m = g(u); m < g(u + 1); ++m)
-                for (size_t d = 0; d < k; ++d) groups[d] += double(count(m)) * yc(c(m), d);
-            const double n = norm(u);
-            for (size_t d = 0; d < k; ++d) {
-                double value = b * p(u, d) + a * pc(uc(u), d);
-                if (h(u) != h(u + 1)) value += (n * b) * items[d];
-                if (g(u) != g(u + 1)) value += (n * a) * groups[d];
-                z(u, d) = value;
+        parallel_rows(uc.size(), threads, [&](size_t begin, size_t end) {
+            std::vector<double> items(k), groups(k);
+            for (size_t u = begin; u < end; ++u) {
+                std::fill(items.begin(), items.end(), 0);
+                std::fill(groups.begin(), groups.end(), 0);
+                for (Offset m = h(u); m < h(u + 1); ++m)
+                    for (size_t d = 0; d < k; ++d) items[d] += y(j(m), d);
+                for (Offset m = g(u); m < g(u + 1); ++m)
+                    for (size_t d = 0; d < k; ++d) groups[d] += double(count(m)) * yc(c(m), d);
+                const double n = norm(u);
+                for (size_t d = 0; d < k; ++d) {
+                    double value = b * p(u, d) + a * pc(uc(u), d);
+                    if (h(u) != h(u + 1)) value += (n * b) * items[d];
+                    if (g(u) != g(u + 1)) value += (n * a) * groups[d];
+                    z(u, d) = value;
+                }
             }
-        }
+        });
     }
     return output;
 }
@@ -199,7 +217,7 @@ double segment_dot(const double* x, const double* y, size_t k) {
 template <class T>
 nb::object score_pairs(Array<const Id> users, Array<const Id> items, double mean,
                        Array<const T> bu, Array<const T> bi,
-                       Array<const double, 2> z, Array<const double, 2> v) {
+                       Array<const double, 2> z, Array<const double, 2> v, size_t threads) {
     const auto k = z.shape(1);
     require(k > 0 && k <= 256 && k % 8 == 0 && v.shape(1) == k, "unsupported pair dimensions");
     require(users.size() == items.size() && z.shape(0) == bu.size() && v.shape(0) == bi.size(),
@@ -209,14 +227,16 @@ nb::object score_pairs(Array<const Id> users, Array<const Id> items, double mean
     const auto split = k <= 128 ? k : k / 16 * 8;
     {
         nb::gil_scoped_release release;
-        for (size_t r = 0; r < users.size(); ++r) {
-            const size_t u = users(r), i = items(r);
-            require(u < bu.size() && i < bi.size(), "pair index outside table");
-            const double *x = &z(u, 0), *y = &v(i, 0);
-            double dot = segment_dot(x, y, split);
-            if (split < k) dot += segment_dot(x + split, y + split, k - split);
-            scores(r) = mean + bu(u) + bi(i) + dot;
-        }
+        parallel_rows(users.size(), threads, [&](size_t begin, size_t end) {
+            for (size_t r = begin; r < end; ++r) {
+                const size_t u = users(r), i = items(r);
+                require(u < bu.size() && i < bi.size(), "pair index outside table");
+                const double *x = &z(u, 0), *y = &v(i, 0);
+                double dot = segment_dot(x, y, split);
+                if (split < k) dot += segment_dot(x + split, y + split, k - split);
+                scores(r) = mean + bu(u) + bi(i) + dot;
+            }
+        });
     }
     return result;
 }
@@ -345,12 +365,14 @@ NB_MODULE(_native, m) {
     auto bind_scores = [&](auto fn) {
         m.def("score_pairs", fn, nb::arg("users").noconvert(), nb::arg("items").noconvert(),
               nb::arg("mean"), nb::arg("user_bias").noconvert(), nb::arg("item_bias").noconvert(),
-              nb::arg("contexts").noconvert(), nb::arg("factors").noconvert());
+              nb::arg("contexts").noconvert(), nb::arg("factors").noconvert(), nb::arg("threads") = 1);
     };
     bind_scores(&score_pairs<float>);
     bind_scores(&score_pairs<double>);
-    m.def("contexts", &contexts<float>, nb::arg("model"), nb::arg("user_factors").noconvert());
-    m.def("contexts", &contexts<double>, nb::arg("model"), nb::arg("user_factors").noconvert());
+    m.def("contexts", &contexts<float>, nb::arg("model"), nb::arg("user_factors").noconvert(),
+          nb::arg("threads") = 1);
+    m.def("contexts", &contexts<double>, nb::arg("model"), nb::arg("user_factors").noconvert(),
+          nb::arg("threads") = 1);
     m.def("pair_columns", &pair_columns, nb::arg("rows").noconvert(), nb::arg("users").noconvert(),
           nb::arg("items").noconvert(), nb::arg("n_users"), nb::arg("n_items"));
     m.def("group_order", &group_order, nb::arg("order").noconvert(), nb::arg("users").noconvert(),

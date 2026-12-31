@@ -94,7 +94,7 @@ def grouping(dataset):
     return dict(dataset=dataset, split_seed=seed, rows=len(order), order=fingerprint(order), **result)
 
 
-def validation_kernel(dataset, *, scoring):
+def validation_kernel(dataset, *, scoring=False, workers=1):
     split, seed = training_split(dataset)
     train = split.train
     model = CBSVDppRecommender(
@@ -104,6 +104,26 @@ def validation_kernel(dataset, *, scoring):
         n_user_clusters=64,
         n_item_clusters=128,
     ).fit(train)
+
+    if workers > 1:
+        valid = split.validation
+        users, items = valid.user_ids, valid.item_ids
+
+        def cold(count):
+            model.inference_threads = count
+            return model.predict_many(users, items, clip=False)
+
+        def prepare():
+            model._user_context_cache = model._mixed_item_factors_cache = None
+            return ()
+
+        def hashes(_, scores):
+            return [fingerprint(a) for a in (model._user_context_cache, model._mixed_item_factors_cache, scores)]
+
+        result = paired({"serial": lambda: cold(1), "parallel": lambda: cold(workers)}, prepare, hashes)
+        if result["hashes"]["serial"] != result["hashes"]["parallel"]:
+            raise ValueError("parallel prediction mismatch")
+        return dict(dataset=dataset, split_seed=seed, rows=len(valid), workers=workers, **result)
 
     if scoring:
         valid = split.validation
@@ -160,15 +180,22 @@ def sparse_design(dataset):
 
 
 def main():
-    if len(os.sched_getaffinity(0)) != 1 or subprocess.check_output(["git", "status", "--porcelain"]):
-        raise SystemExit("use one pinned CPU and a clean checkout")
+    if subprocess.check_output(["git", "status", "--porcelain"]):
+        raise SystemExit("use a clean checkout")
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
-    for flag in ("--grouping", "--contexts", "--scoring", "--design"):
+    for flag in ("--grouping", "--contexts", "--scoring", "--design", "--parallel"):
         modes.add_argument(flag, choices=["ml1m", "ml20m", "ml32m"])
     options = parser.parse_args()
-    if options.grouping:
+    cpus = sorted(os.sched_getaffinity(0))
+    if options.parallel:
+        if not 2 <= len(cpus) <= 20:
+            parser.error("pin two to twenty CPUs for the parallel comparison")
+        results = [("parallel", validation_kernel(options.parallel, workers=len(cpus)))]
+    elif len(cpus) != 1:
+        parser.error("pin one CPU for serial measurements")
+    elif options.grouping:
         results = [("grouping", grouping(options.grouping))]
     elif options.design:
         results = [("design", sparse_design(options.design))]
@@ -181,7 +208,7 @@ def main():
         result.update(
             method=method,
             revision=revision,
-            cpu=next(iter(os.sched_getaffinity(0))),
+            cpu=cpus[0] if len(cpus) == 1 else cpus,
             extension=hashlib.sha256(Path(_native.__file__).read_bytes()).hexdigest(),
             process_peak_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
         )

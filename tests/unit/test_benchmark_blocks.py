@@ -17,3 +17,26 @@ def test_measured_pairs_restore_initial_state_and_exclude_warmups():
     assert summarize(pairs) == dict(median=0.5, interval=[0.5, 0.5])
     with pytest.raises(ValueError, match="balanced"):
         summarize(pairs[:-1])
+
+
+def test_parallel_comparison_scores_all_cold_calls_on_fixed_rows(monkeypatch):
+    from types import SimpleNamespace
+
+    from scripts import benchmark_blocks
+
+    _, data = fixture_model(0.08, "float32", 96, 0.03)
+    split = SimpleNamespace(train=data, validation=data)
+    monkeypatch.setattr(benchmark_blocks, "training_split", lambda name: (split, 1103))
+    original = benchmark_blocks.CBSVDppRecommender.predict_many
+    counts = []
+
+    def predict(model, *args, **kwargs):
+        assert model._user_context_cache is model._mixed_item_factors_cache is None
+        counts.append(model.inference_threads)
+        return original(model, *args, **kwargs)
+
+    monkeypatch.setattr(benchmark_blocks.CBSVDppRecommender, "predict_many", predict)
+    result = benchmark_blocks.validation_kernel("fixture", workers=2)
+    assert sorted(counts) == [1] * 12 + [2] * 12
+    assert result["rows"] == len(data)
+    assert result["hashes"]["serial"] == result["hashes"]["parallel"]

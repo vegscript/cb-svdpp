@@ -67,7 +67,9 @@ class CBSVDppRecommender:
         item_clusters: np.ndarray,
         n_user_clusters: int,
         n_item_clusters: int,
+        inference_threads: int = 1,
     ) -> None:
+        self.inference_threads = inference_threads
         self.config = config
         self.is_fitted = False
         self.user_clusters = _ids(user_clusters, n_user_clusters)
@@ -93,6 +95,17 @@ class CBSVDppRecommender:
         self._mixed_item_factors_cache: np.ndarray | None = None
 
     training_backend_effective = "cpp23"
+
+    @property
+    def inference_threads(self) -> int:
+        """Native validation and prediction workers, including the calling thread."""
+        return self._inference_threads
+
+    @inference_threads.setter
+    def inference_threads(self, count: int) -> None:
+        if type(count) is not int or not 1 <= count <= 20:
+            raise ValueError("inference_threads must be an integer from 1 to 20")
+        self._inference_threads = count
 
     def _parameter_dtype(self) -> np.dtype:
         if self.config.dtype not in {"float32", "float64"}:
@@ -420,7 +433,7 @@ class CBSVDppRecommender:
                     n_users=len(self.user_factors), context_dim=1, build_user_context=self._compute_user_context
                 )
             else:
-                self._user_context_cache = _contexts(self, self.user_factors)
+                self._user_context_cache = _contexts(self, self.user_factors, self.inference_threads)
         return self._user_context_cache
 
     def _ensure_mixed_item_factors_cache(self) -> np.ndarray:
@@ -467,8 +480,7 @@ class CBSVDppRecommender:
             raise ValueError("expected paired user and item IDs")
         # Match the NumPy reduction tree at the supported study ranks.
         rank = self.user_factors.shape[1]
-        score = _score_pairs if 0 < rank <= 256 and rank % 8 == 0 else score_pairs
-        predictions = score(
+        args = (
             users,
             items,
             self.global_mean,
@@ -477,6 +489,10 @@ class CBSVDppRecommender:
             self._ensure_user_context_cache(),
             self._ensure_mixed_item_factors_cache(),
         )
+        if 0 < rank <= 256 and rank % 8 == 0:
+            predictions = _score_pairs(*args, self.inference_threads)
+        else:
+            predictions = score_pairs(*args)
         if clip:
             np.clip(predictions, self.rating_min, self.rating_max, out=predictions)
         return predictions

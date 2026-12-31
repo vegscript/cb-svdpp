@@ -14,7 +14,7 @@ from recsys_lab.models.cb_svdpp import CBSVDppConfig, CBSVDppRecommender
 from tests.unit.test_implicit_blocks import fixture_model
 
 
-def reference(model, factors):
+def reference(model, factors, threads=1):
     return np.stack([model._compute_user_context(u) for u in range(len(factors))])
 
 
@@ -49,14 +49,16 @@ def test_context_bytes_match_long_history_and_empty_user(dtype, rank, alpha):
 def test_scored_fit_and_reload_follow_reference(order, rank, monkeypatch, tmp_path):
     model, data = fixture_model(0.08, "float32", rank, 0.03)
     model.config = replace(model.config, epochs=5, sgd_order=order)
+    model.inference_threads = 2
     model.fit(data, validation=data)
     actual = deepcopy(model)
     path = tmp_path / "model.npz"
     actual.save(path)
     restored = CBSVDppRecommender.load(path)
+    assert restored.inference_threads == 1
     loaded = restored.predict_dataset(data, clip=False)
     monkeypatch.setattr(cb_svdpp, "_contexts", reference)
-    monkeypatch.setattr(cb_svdpp, "_score_pairs", cb_svdpp.score_pairs)
+    monkeypatch.setattr(cb_svdpp, "_score_pairs", lambda *args: cb_svdpp.score_pairs(*args[:-1]))
     model.fit(data, validation=data)
     assert actual.validation_rmse == model.validation_rmse
     for name in model._shapes():
@@ -102,3 +104,36 @@ def test_native_pair_bounds_and_shapes():
             _native.score_pairs(ids, ids, 0.0, bias, bias, table, wrong)
     with pytest.raises(TypeError):
         _native.score_pairs(ids.astype(np.int64), ids, 0.0, bias, bias, table, table)
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_parallel_validation_uneven_repeated_and_empty_rows(dtype):
+    model, data = fixture_model(0.08, dtype, 192, 0.03)
+    expected = model.predict_dataset(data, clip=False)
+    initial = model._user_context_cache.copy()
+    model.inference_threads = 2
+    model._user_context_cache = None
+    ids = np.array([4, 0, 5, 1, 7, 7, 1])
+    for n in (0, 1, 7, 7):
+        rows = ids[:n]
+        scores = model.predict_many(data.user_ids[rows], data.item_ids[rows], clip=False)
+        assert scores.tobytes() == expected[rows].tobytes()
+        assert initial.tobytes() == model._user_context_cache.tobytes()
+
+
+def test_parallel_errors_reach_caller_and_leave_next_call_usable():
+    model, _ = fixture_model(0.08, "float32", 8, 0.03)
+    for count in (False, 0, -1, 21, 1.5):
+        with pytest.raises(ValueError, match="inference_threads"):
+            model.inference_threads = count
+    for count in (0, 21):
+        with pytest.raises(ValueError, match="inference threads"):
+            _native.contexts(model, model.user_factors, count)
+    bias = np.zeros(1)
+    table = np.ones((1, 8))
+    ids = np.zeros(7, np.int32)
+    bad = ids.copy()
+    bad[-1] = -1
+    with pytest.raises(ValueError, match="pair index"):
+        _native.score_pairs(ids, bad, 0, bias, bias, table, table, 2)
+    np.testing.assert_array_equal(_native.score_pairs(ids, ids, 0, bias, bias, table, table, 2), np.full(7, 8.0))
