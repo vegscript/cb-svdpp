@@ -63,3 +63,30 @@ held 44,352,512 bytes of draw parameters. The streamed version retained
 This single pair used one pinned logical CPU under shared load. Peak RSS
 was 13.6% lower. Elapsed time was higher. The streamed path targets
 memory-constrained validation, with no inference speed claim.
+
+## Chain-length diagnostic
+
+The 100K seed-1 reference reached its minimum at the last draw. Before
+changing any search profile, run three independent seed streams (1, 3,
+7) at the same rank 32 and default priors, split 1103. Discard 64 draws
+and retain 256. Evaluate cumulative clipped validation RMSE after 64,
+128 and 256 retained draws. Verify the seed-1 first 64 against the
+previous curve. Compare means of the three per-chain RMSEs, sample SD
+and paired changes. The longer chain contains the shorter prefixes.
+Do not count prefixes as independent replicates or use these results
+to select a 100K profile.
+
+Monitor the raw score mean and raw RMSE of each **individual** draw on
+the fixed validation rows. Running averages are unsuitable as stationary
+traces. For each prefix split every chain into halves. Use the maximum of
+rank-normalized and folded rank-normalized split R-hat, bulk effective
+sample size (ESS), raw mean ESS and Monte Carlo standard error (MCSE)
+of the mean of each scalar trace. These two summaries cannot diagnose
+every latent coordinate or certify posterior convergence. Their MCSE
+does not measure uncertainty in the RMSE of the averaged predictor.
+
+Call the final prefix stable on these checks only if both summaries
+have R-hat below 1.01, bulk ESS at least 400, MCSE at most 0.001 stars
+and the absolute mean paired RMSE change from 128 to 256 draws is at
+most 0.001. Any failure leaves the boundary open. A diagnostic pass
+does not identify the best rank or prior. No test access.
