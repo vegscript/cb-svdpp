@@ -149,3 +149,25 @@ its dummy group. For Bayesian MF the two active columns u and U+i yield
 only one interaction, the dot product of their factors. Each retained
 draw stores one intercept, U+I biases and (U+I)·rank factor values.
 The reported count excludes sampler workspace and metadata.
+
+### Instrumentation check on 100K
+
+Revision `0b5c6a6`, Intel U300, CPU 1, Python 3.10.22, one process at
+a time, CB then SVD++ then Bayesian MF. Split 1103, model seed 1.
+The three processes agreed on all input hashes, both ordered row hashes
+(80,020 training and 10,000 validation ratings) and the extension hash.
+Two predictions in each process agreed exactly. Each service had a
+3,000,000,000-byte memory cap and zero swap. Values are single
+observations under shared load, with no tuning on this dataset.
+
+| Reference | Setup (s) | Fit incl. setup (s) | Fit CPU (s) | Cold / warm (ms) | Peak RSS (MiB) | Validation RMSE |
+|---|---:|---:|---:|---:|---:|---:|
+| CB, 18 epochs | 1.867 | 33.988 | 28.179 | 109.08 / 5.68 | 294.9 | 0.908975 |
+| SVD++, 14 epochs | <0.001 | 16.291 | 14.773 | 49.94 / 3.37 | 249.4 | 0.910012 |
+| Bayesian MF, 128 draws | 0.003 | 16.351 | 14.617 | 329.55 / 373.23 | 302.4 | 0.915043 |
+
+The two SGD profiles each visited 12,933,086 individual history rows
+per loop per epoch. CB additionally visited 4,909,680 cluster rows,
+the control 80,020. The Bayesian predictor retained 5,544,064 scalar
+parameter values across 64 draws. These counts guide profiling. The
+single runs establish neither scaling nor a winner on the primary task.
