@@ -102,3 +102,36 @@ rating) and each curve's minimum. Treat a mean final increase above
 that profile. Even a pass is a development check only. No selection,
 test scoring or change of default. Compare both orders again in the
 tuning budget before drawing conclusions on larger releases.
+
+### 100K result
+
+Revision `49aa91a`, Intel U300, one CPU, Python 3.10.22, NumPy 2.2.6.
+Run `python -m scripts.classic_study ml100k OUTPUT --split 1103 --seed SEED
+--trial JSON` with a distinct directory under `artifacts/benchmarks/`
+per run. Use the complete `svd` or `cb` entry in
+[the original profiles](../../configs/experiments/classic-confirmation.json)
+and add `"sgd_order": "user"` or `"sgd_order": "rating"`. All twelve
+runs matched on data and split hashes. Ratings are clipped to the
+MovieLens range for validation. Final refers to epoch 14 for SVD++
+and 18 for CB-SVD++. Parentheses give the epoch of the minimum.
+
+| Model | Seed | Rating final | User final | Difference | Rating minimum | User minimum |
+|---|---:|---:|---:|---:|---:|---:|
+| SVD++ | 1 | 0.9100123 | 0.9104670 | +0.0004547 | 0.9082158 (12) | 0.9099608 (11) |
+| SVD++ | 3 | 0.9106501 | 0.9099993 | -0.0006508 | 0.9093960 (13) | 0.9089863 (13) |
+| SVD++ | 7 | 0.9106807 | 0.9103246 | -0.0003561 | 0.9097441 (13) | 0.9096027 (12) |
+| CB-SVD++ | 1 | 0.9089748 | 0.9100550 | +0.0010802 | 0.9081812 (16) | 0.9075847 (15) |
+| CB-SVD++ | 3 | 0.9101241 | 0.9092640 | -0.0008600 | 0.9076716 (16) | 0.9077283 (15) |
+| CB-SVD++ | 7 | 0.9105444 | 0.9106996 | +0.0001553 | 0.9087969 (15) | 0.9079703 (15) |
+
+Mean final differences were −0.0001841 for SVD++ and +0.0001251 for
+CB-SVD++. Both pass the development rule. The sign changes across seeds.
+For grouped CB all three minima occurred at epoch 15, before the original
+stopping point. This motivates separate stopping decisions in tuning.
+
+Median elapsed times for rating versus user order were 19.55 versus
+1.96 seconds for SVD++ and 35.92 versus 4.89 seconds for CB. They include
+setup, each validation pass, checkpoint writes and final prediction.
+User order ran first in every pair under changing laptop load. These
+observations mix a change of optimizer with a change of kernel. They
+are not controlled kernel timings.
