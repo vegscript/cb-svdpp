@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from recsys_lab import _native
 from recsys_lab.data.processed import RatingsData
 
 
@@ -213,54 +214,39 @@ def build_user_explicit_feedback_index(
     )
 
 
+def checked_ids(values: np.ndarray, limit: int) -> np.ndarray:
+    ids = np.asarray(values)
+    if ids.ndim != 1 or ids.dtype.kind not in "iu" or not 0 < limit <= 2**31:
+        raise ValueError("expected one-dimensional integer IDs and a positive int32 address space")
+    if ids.size and (ids.min() < 0 or ids.max() >= limit):
+        raise ValueError("ID outside table")
+    return np.ascontiguousarray(ids, dtype=np.int32)
+
+
 def build_user_cluster_count_index(
     history_index: UserHistoryIndex,
     item_clusters: np.ndarray,
     *,
     n_clusters: int,
 ) -> UserClusterCountIndex:
-    if n_clusters <= 0:
-        raise ValueError("n_clusters must be positive")
-
-    item_cluster_ids = np.asarray(item_clusters, dtype=np.int32)
-    if item_cluster_ids.ndim != 1:
-        raise ValueError("item_clusters must be a 1D array")
-
-    n_users = history_index.counts.shape[0]
-    user_cluster_lists: list[np.ndarray] = []
-    user_count_lists: list[np.ndarray] = []
-    indptr = np.zeros(n_users + 1, dtype=np.int64)
-    running_total = 0
-
-    for user_id in range(n_users):
-        items = history_index.items_for_user(user_id)
-        if items.size == 0:
-            user_cluster_lists.append(np.empty(0, dtype=np.int32))
-            user_count_lists.append(np.empty(0, dtype=np.int32))
-            indptr[user_id + 1] = running_total
-            continue
-
-        cluster_counts = np.bincount(
-            item_cluster_ids[items].astype(np.int64, copy=False),
-            minlength=n_clusters,
-        ).astype(np.int32, copy=False)
-        active_clusters = np.flatnonzero(cluster_counts).astype(np.int32, copy=False)
-        active_counts = cluster_counts[active_clusters].astype(np.int32, copy=False)
-
-        user_cluster_lists.append(active_clusters)
-        user_count_lists.append(active_counts)
-        running_total += int(active_clusters.shape[0])
-        indptr[user_id + 1] = running_total
-
-    if running_total == 0:
-        cluster_ids = np.empty(0, dtype=np.int32)
-        counts = np.empty(0, dtype=np.int32)
+    labels = checked_ids(item_clusters, n_clusters)
+    validate_user_history_index(history_index, n_users=len(history_index.counts))
+    if history_index.indptr.dtype.kind not in "iu":
+        raise ValueError("history offsets must be integers")
+    items = history_index.item_indices
+    if items.dtype != np.int32:
+        items = checked_ids(items, len(labels))
+    if n_clusters > len(labels):
+        # Sparse label spaces must not allocate a histogram up to the largest ID.
+        original, inverse = np.unique(labels, return_inverse=True)
+        labels = inverse.astype(np.int32)
+        n_clusters = len(original)
     else:
-        cluster_ids = np.concatenate(user_cluster_lists).astype(np.int32, copy=False)
-        counts = np.concatenate(user_count_lists).astype(np.int32, copy=False)
-
-    return UserClusterCountIndex(
-        indptr=indptr,
-        cluster_ids=cluster_ids,
-        counts=counts,
+        original = None
+    ptr, ids, counts = _native.cluster_counts(
+        np.ascontiguousarray(history_index.indptr, dtype=np.int64),
+        np.ascontiguousarray(items),
+        labels,
+        n_clusters,
     )
+    return UserClusterCountIndex(ptr, ids if original is None else original[ids], counts)

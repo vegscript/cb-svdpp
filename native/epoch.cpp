@@ -46,6 +46,48 @@ void check_history(const Array<const Offset>& ptr, const Array<const Id>& ids,
     check_ids(ids, items);
 }
 
+// Each distinct history item votes once. Allocate the exact number of
+// nonzero bins before writing them in ascending cluster order.
+nb::tuple cluster_counts(Array<const Offset> h, Array<const Id> items,
+                         Array<const Id> labels, size_t clusters) {
+    require(h.size() && h.size() - 1 <= INT32_MAX && clusters <= labels.size(), "invalid cluster dimensions");
+    const size_t users = h.size() - 1;
+    check_history(h, items, users, labels.size());
+    check_ids(labels, clusters);
+    auto empty = nb::module_::import_("numpy").attr("empty");
+    auto offsets = empty(h.size(), "int64");
+    auto ptr = nb::cast<Array<Offset>>(offsets, false);
+    std::vector<Id> bins(clusters, -1);
+    ptr(0) = 0;
+    for (size_t u = 0; u < users; ++u) {
+        require(h(u + 1) - h(u) <= INT32_MAX, "history count overflow");
+        Offset length = 0;
+        for (auto j = h(u); j < h(u + 1); ++j) {
+            auto& last = bins[labels(items(j))];
+            if (last != Id(u)) {
+                last = Id(u);
+                ++length;
+            }
+        }
+        ptr(u + 1) = ptr(u) + length;
+    }
+    auto ids = empty(ptr(users), "int32"), counts = empty(ptr(users), "int32");
+    auto group = nb::cast<Array<Id>>(ids, false), count = nb::cast<Array<Id>>(counts, false);
+    std::fill(bins.begin(), bins.end(), 0);
+    for (size_t u = 0; u < users; ++u) {
+        if (ptr(u) == ptr(u + 1)) continue;
+        for (auto j = h(u); j < h(u + 1); ++j) ++bins[labels(items(j))];
+        auto out = ptr(u);
+        for (size_t c = 0; c < clusters; ++c) {
+            if (!bins[c]) continue;
+            group(out) = Id(c);
+            count(out++) = bins[c];
+            bins[c] = 0;
+        }
+    }
+    return nb::make_tuple(offsets, ids, counts);
+}
+
 // Two one-hot entries per selected rating. Do not retain copies of the ID columns.
 nb::object pair_columns(Array<const Offset> rows, Array<const Id> users, Array<const Id> items,
                         Id n_users, Id n_items) {
@@ -373,6 +415,8 @@ NB_MODULE(_native, m) {
           nb::arg("threads") = 1);
     m.def("contexts", &contexts<double>, nb::arg("model"), nb::arg("user_factors").noconvert(),
           nb::arg("threads") = 1);
+    m.def("cluster_counts", &cluster_counts, nb::arg("indptr").noconvert(), nb::arg("items").noconvert(),
+          nb::arg("labels").noconvert(), nb::arg("clusters"));
     m.def("pair_columns", &pair_columns, nb::arg("rows").noconvert(), nb::arg("users").noconvert(),
           nb::arg("items").noconvert(), nb::arg("n_users"), nb::arg("n_items"));
     m.def("group_order", &group_order, nb::arg("order").noconvert(), nb::arg("users").noconvert(),

@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from recsys_lab.clustering import induce_train_only_clusters
 from recsys_lab.data.histories import build_user_cluster_count_index, build_user_history_index
@@ -65,3 +66,60 @@ def test_induce_train_only_clusters_builds_dense_r_star() -> None:
     assert artifacts.r_star_means.shape == (2, 2)
     assert artifacts.r_star_counts.shape == (2, 2)
     assert int(artifacts.r_star_counts.sum()) == len(data)
+
+
+def test_native_cluster_histories_match_distinct_item_counts():
+    from collections import Counter
+
+    from recsys_lab import _native
+
+    rng = np.random.default_rng(413)
+    for n_users, n_items, n_clusters in [(8, 33, 1), (21, 503, 128), (12, 55, 2**31)]:
+        users = rng.integers(0, n_users - 1, 2000, dtype=np.int32)
+        items = rng.integers(0, n_items, len(users), dtype=np.int32)
+        labels = rng.integers(0, n_clusters, n_items, dtype=np.int64)
+        labels[-1] = n_clusters - 1
+        data = RatingsData(
+            user_ids=users,
+            item_ids=items,
+            ratings=np.ones(len(users)),
+            n_users=n_users,
+            n_items=n_items,
+            name="repeats",
+            rating_min=1,
+            rating_max=5,
+            source_manifest_path=Path("fixture.json"),
+        )
+        history = build_user_history_index(data)
+        result = build_user_cluster_count_index(history, labels, n_clusters=n_clusters)
+        assert result.indptr.dtype == np.int64
+        assert result.cluster_ids.dtype == result.counts.dtype == np.int32
+        assert result.indptr[0] == 0 and result.indptr[-1] == len(result.counts)
+        for u in range(n_users):
+            expected = Counter(labels[i] for i in set(items[users == u]))
+            assert result.clusters_for_user(u).tolist() == sorted(expected)
+            assert result.counts_for_user(u).tolist() == [expected[c] for c in sorted(expected)]
+            assert result.counts_for_user(u).sum() == history.counts[u]
+
+    empty = np.array([], np.int32)
+    ptr, ids, counts = _native.cluster_counts(np.zeros(4, np.int64), empty, empty, 0)
+    np.testing.assert_array_equal(ptr, np.zeros(4, np.int64))
+    assert ids.size == counts.size == 0
+
+
+def test_reject_invalid_cluster_histories_before_indexing():
+    from dataclasses import replace
+
+    from recsys_lab import _native
+
+    history = build_user_history_index(_toy_data())
+    with pytest.raises(ValueError, match="offsets"):
+        build_user_cluster_count_index(
+            replace(history, indptr=history.indptr.astype(float)), np.array([0, 0, 1, 1]), n_clusters=2
+        )
+    for bad in (-1, 2, 2**32):
+        with pytest.raises(ValueError, match="ID outside"):
+            build_user_cluster_count_index(history, np.array([0, 0, 1, bad]), n_clusters=2)
+    for ptr, item, label in [([0, 2, 1], 0, 0), ([0, 1], -1, 0), ([0, 1], 1, 0), ([0, 1], 0, 1)]:
+        with pytest.raises(ValueError):
+            _native.cluster_counts(np.array(ptr, np.int64), np.array([item], np.int32), np.array([label], np.int32), 1)

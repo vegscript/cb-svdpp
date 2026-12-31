@@ -19,21 +19,13 @@ from recsys_lab.data.histories import (
     UserHistoryIndex,
     build_user_cluster_count_index,
     build_user_history_index,
+    checked_ids,
     validate_user_cluster_count_index,
     validate_user_history_index,
 )
 from recsys_lab.data.processed import RatingsData
 from recsys_lab.metrics import rmse
 from recsys_lab.models.inference import build_user_context_cache, score_pairs
-
-
-def _ids(values: np.ndarray, limit: int) -> np.ndarray:
-    ids = np.asarray(values)
-    if ids.ndim != 1 or ids.dtype.kind not in "iu" or not 0 < limit <= 2**31:
-        raise ValueError("expected one-dimensional integer IDs and a positive int32 address space")
-    if ids.size and (ids.min() < 0 or ids.max() >= limit):
-        raise ValueError("ID outside table")
-    return np.ascontiguousarray(ids, dtype=np.int32)
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,8 +64,8 @@ class CBSVDppRecommender:
         self.inference_threads = inference_threads
         self.config = config
         self.is_fitted = False
-        self.user_clusters = _ids(user_clusters, n_user_clusters)
-        self.item_clusters = _ids(item_clusters, n_item_clusters)
+        self.user_clusters = checked_ids(user_clusters, n_user_clusters)
+        self.item_clusters = checked_ids(item_clusters, n_item_clusters)
         self.n_user_clusters = int(n_user_clusters)
         self.n_item_clusters = int(n_item_clusters)
         self.global_mean = 0.0
@@ -164,8 +156,8 @@ class CBSVDppRecommender:
         shuffle = rng if self.config.legacy_rng else np.random.default_rng([self.config.seed, 2])
         parameter_dtype = self._parameter_dtype()
 
-        user_ids = _ids(data.base_user_ids, data.n_users)
-        item_ids = _ids(data.base_item_ids, data.n_items)
+        user_ids = checked_ids(data.base_user_ids, data.n_users)
+        item_ids = checked_ids(data.base_item_ids, data.n_items)
         self.global_mean = data.effective_ratings_mean()
         if not np.isfinite(self.global_mean):
             raise ValueError("non-finite training mean")
@@ -352,7 +344,7 @@ class CBSVDppRecommender:
                 if getattr(model, name) is None:
                     setattr(model, name, archive[name])
             model._check_parameters()
-            ptr, items = archive["indptr"], _ids(archive["items"], len(model.item_clusters))
+            ptr, items = archive["indptr"], checked_ids(archive["items"], len(model.item_clusters))
         if (
             ptr.dtype != np.int64
             or ptr.shape != (len(model.user_clusters) + 1,)
@@ -474,8 +466,8 @@ class CBSVDppRecommender:
         ):
             raise RuntimeError("model parameters are not initialized")
 
-        users = _ids(user_ids, len(self.user_clusters))
-        items = _ids(item_ids, len(self.item_clusters))
+        users = checked_ids(user_ids, len(self.user_clusters))
+        items = checked_ids(item_ids, len(self.item_clusters))
         if users.shape != items.shape:
             raise ValueError("expected paired user and item IDs")
         # Match the NumPy reduction tree at the supported study ranks.
