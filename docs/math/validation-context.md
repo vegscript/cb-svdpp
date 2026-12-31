@@ -149,3 +149,43 @@ Check repeated and empty inputs, uneven work, invalid IDs on a worker,
 float32 and float64 parameters, and both orders during fitted validation.
 A timing improvement here concerns prediction only. Do not mix these
 measurements into the single-core model comparison.
+
+### Two-core measurements
+
+Revision `bd9ca72`, U300 logical CPUs 2 and 3, different physical
+cores with the same reported maximum frequency. Both arms inherited
+that CPU set. The scheduler could move a worker between those cores.
+Use `taskset -c 2,3 python -m scripts.benchmark_blocks --parallel ml20m`
+or substitute `ml1m` on this host. The number of allowed CPUs sets the
+parallel arm's worker count. Include the calling thread in that count.
+
+[Paired log](../parallel-timings.csv), two warmup and ten measured
+pairs per release. Each time column gives median wall / process CPU
+milliseconds. Ratios are within-pair wall time ratios, summarized by
+median and paired 95% bootstrap interval. Peak RSS covers both arms.
+
+| Release | One worker | Two workers | Two / one | Load range | Peak MiB |
+|---|---:|---:|---:|---:|---:|
+| 1M | 153.29 / 135.91 | 143.44 / 131.60 | 0.8997 [0.7594, 1.0574] | 14.89–14.89 | 290.39 |
+| 20M | 3323.43 / 3101.03 | 2235.17 / 2764.63 | 0.6581 [0.5733, 0.7448] | 15.85–18.25 | 1057.99 |
+
+All calls completed. Both arms reproduced all three hashes from
+`6adbf03` on every call. Only 20M met the speed criterion. The median
+of process CPU divided by wall time in the two-worker arm was 0.89 on
+1M and 1.32 on 20M. This measures CPU occupancy over the whole call,
+including serial stages and scheduling delays. It does not imply
+both cores were continuously available. The smaller workload showed
+no reliable improvement under shared load.
+
+Set `inference_threads=2` on the recommender when the allocation
+permits it. This runtime option controls native context construction
+and native pair scoring. It defaults to one, including after loading
+a saved predictor. NumPy fallbacks remain unchanged. Allow for other
+library and service threads when setting an external resource cap.
+
+For the grouped 100K check, set the runtime option to two on the
+seed-1 reference models before fitting with validation. All 14 SVD++
+and 18 CB validation RMSEs and the two final prediction hashes matched
+the original one-worker trajectories at `ba3a196`. Both SGD orders
+also passed the fitted and reload fixtures. The study keeps one worker
+for its primary comparisons.
