@@ -396,3 +396,16 @@ Fresh seed-3 fits at `4ff5615` using each emitted replay profile
 reproduced every RMSE in the selected prefix exactly, including all
 250 retained Bayesian points after 64 burn-in iterations. The raw
 draw mean and draw RMSE also matched at every retained iteration.
+
+### Memory check for paired comparisons
+
+Load one residual vector per method and seed, reduce it to per-user
+squared errors, then release it before loading the next. The order of
+ratings, user groups, seeds and bootstrap draws must stay fixed. Check
+the three pairwise point estimates and interval endpoints against the
+resident implementation at `b8470fc` to absolute tolerance 1e-12.
+Use the fixed 100K validation replays above with seeds 3 and 7 for the
+full 30,000 draws. Separately measure fresh-process peak RSS with 15
+deterministic synthetic residual vectors on the 20M validation user
+IDs (split 2909, 128 draws). Require a lower peak with the same results.
+This second check measures memory only.
