@@ -1,0 +1,40 @@
+{
+  "cb": {
+    "rank": 96,
+    "epochs": 18,
+    "rate": 0.012,
+    "reg": 0.04,
+    "bias": 0.015,
+    "implicit": 0.0005,
+    "group": 0.001,
+    "init": 0.018,
+    "alpha": 0.08,
+    "users": 64,
+    "items": 128,
+    "induction_rank": 64,
+    "induction_epochs": 30,
+    "restarts": 6,
+    "legacy": false
+  },
+  "svd": {
+    "rank": 96,
+    "epochs": 14,
+    "rate": 0.012,
+    "reg": 0.04,
+    "bias": 0.015,
+    "implicit": 0.0005,
+    "group": 0.001,
+    "init": 0.018,
+    "alpha": 0,
+    "users": 64,
+    "items": 128,
+    "induction_rank": 64,
+    "induction_epochs": 30,
+    "restarts": 6,
+    "legacy": false
+  },
+  "historical": {
+    "legacy": true
+  },
+  "bayes": "bayes"
+}

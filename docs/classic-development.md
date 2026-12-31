@@ -107,3 +107,32 @@ and weaker implicit regularization. It cannot isolate any one change.
 The best validation score across the five 1M profiles determines the
 frozen configuration for each method. Record any remaining boundary
 optimum explicitly. No test score participates in this decision.
+
+### Selection frozen before confirmation
+
+Revision `f521fbc`, split 1103, model seed 1. Both methods used 96
+validation epochs in total across five 1M profiles, with a separate
+training trajectory for each profile. The historical replay is excluded.
+
+| Refinement | CB-SVD++ | SVD++ |
+| --- | ---: | ---: |
+| Rank 96 only | 0.837722 (14) | 0.840360 (10) |
+| Rank 96 with revised training settings | 0.836684 (18) | 0.837807 (14) |
+
+The [frozen profiles](../configs/experiments/classic-confirmation.json)
+select the revised settings for both methods. Validation delta is
+-0.001123. The CB minimum occurs at the epoch limit, with a final decrease
+of 0.000608. The rank also reaches the largest value tested. These are
+budget-limited selections. Convergence and a globally optimal rank remain
+unproven. No further adjustments use the confirmation split.
+
+For each seed in 11, 23, 37, 53 and 71 and each entry in the frozen file,
+run the following command using the entry's JSON value for TRIAL. For the
+bayes entry replace the trial option and value with `--bayes`. Use one
+clean revision throughout. Store outputs in separate method/seed folders.
+
+```sh
+python scripts/classic_study.py ml1m artifacts/benchmarks/confirmation/$method/$seed \
+    --seed "$seed" --confirm --trial "$TRIAL"
+python scripts/paired_rmse.py artifacts/benchmarks/confirmation/{cb,svd}
+```
