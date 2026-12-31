@@ -191,7 +191,6 @@ def _write_toy_processed_dataset(repo_root: Path) -> Path:
 
 def _prepare_toy_repo(tmp_path: Path, actual_repo_root: Path) -> tuple[Path, Path, Path, Path, dict[str, Path]]:
     repo_root = tmp_path / "repo"
-    _write_text(repo_root / "AGENTS.md", "# Test Repo\n")
     _write_text(repo_root / "pyproject.toml", "[project]\nname = 'test-repo'\nversion = '0.0.0'\n")
 
     source_schema = actual_repo_root / "schema" / "reporting" / "run_manifest.schema.json"

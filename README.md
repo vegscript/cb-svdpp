@@ -1,121 +1,125 @@
-# Recommender System Reproduction Lab
+# Does clustering help SVD++ predict movie ratings?
 
-## What This Repo Does
+SVD++ uses the movies a person has rated as a signal about their preferences.
+CB-SVD++ also lets users and movies share information with others in their
+cluster. If someone has rated only a few movies, borrowing information from
+similar viewers might help. It could also blur individual preferences.
 
-This repository is a research and engineering platform for controlled
-rating-prediction experiments with factorized recommender models and
-clustering-based extensions. Productive results must be backed by run artifacts,
-manifests, dated evidence notes, and the publish-readiness matrix.
+On MovieLens 100K the tuned CB-SVD++ model reduced test RMSE by **0.005047**
+compared with tuned SVD++. How much of that difference came from clustering?
 
-Release marker: `submission-2026-05-02-r10`
+## Two experiments on MovieLens 100K
 
-## Model Ladder
+### Comparing tuned models
 
-The active model ladder contains exactly six registry-backed models:
+Each row averages the five official folds (`u1` through `u5`) for each of
+three model seeds (1, 2, 3). The last column measures variation across those
+three seed means. Lower root mean squared error (RMSE) is better.
 
-1. `biased_mf`
-2. `svdpp`
-3. `asymmetric_svd`
-4. `asvdpp`
-5. `cb_svdpp`
-6. `cb_asvdpp`
+| Model | Mean test RMSE | SD across seeds |
+| --- | ---: | ---: |
+| [Biased matrix factorization](docs/evidence/models/biased_mf/2026-04-15_ml100k_biased_mf_stage1_tuned_clean_multiseed.md) | 0.937111 | 0.001492 |
+| [SVD++](docs/evidence/models/svdpp/2026-04-15_ml100k_svdpp_stage1_tuned_clean_multiseed.md) | 0.924015 | 0.000461 |
+| [CB-SVD++](docs/evidence/models/cb_svdpp/2026-04-15_ml100k_cb_svdpp_stage1_tuned_clean_multiseed.md) | 0.918968 | 0.000917 |
 
-## Rating-Only Scope
+The [SVD++ profile](configs/models/selected/ml100k/ml100k_svdpp_stage1.yaml)
+used 80 latent dimensions. The [CB-SVD++ profile](configs/models/selected/ml100k/ml100k_cb_svdpp_stage1.yaml)
+used 64, a higher learning rate and weaker regularization. The comparison
+measures the combined effect of those choices. It cannot isolate clustering.
 
-The current evaluation scope is explicit rating prediction. RMSE remains the
-primary metric, with MAE, error-distribution metrics, prediction range metrics,
-runtime, memory, cache, profiling, and manifest fields as supporting evidence.
+### Turning clustering off
 
-The repo does not currently evaluate ranking metrics, genres, tags, content
-features, online serving, or production readiness.
+In a separate [validation experiment](docs/evidence/reproduction/current/2026-05-03_cb_svdpp_g6_validation_grid_run.md),
+the cluster weight `alpha` took three values (0, 0.025, 0.05) at each of
+four cluster counts (32, 64, 80, 100). All 12 configurations used 32 latent
+dimensions, two training epochs and model seed 1. Each ran on the same three
+random 80/10/10 splits (seeds 1, 2, 3).
 
-## Unified Experiment Framework
+**All four top spots went to `alpha = 0`**, which switches off the cluster
+contribution. The [selected configuration](configs/models/selected/ml100k/ml100k_cb_svdpp_g6_validation_selected.yaml)
+averaged 0.956612 validation RMSE and subsequently
+[0.959567 test RMSE](docs/evidence/reproduction/current/2026-05-03_cb_svdpp_g6_outer_benchmark_run.md).
+The random splits and training budget differ from the official-fold experiment
+above, so the scores belong to separate comparisons.
 
-Productive model runs go through `run_unified_experiment` and the model
-registry. The active framework surface is:
+Mean validation RMSE ranged from 0.956612 to 0.957145 even with clustering
+switched off. How can the cluster count matter at zero weight? The
+[training loop](src/recsys_lab/models/cb_svdpp.py) uses one random generator
+to initialize factors and shuffle ratings. Larger cluster tables consume more
+random draws before the first shuffle. Even with the same seed, the optimizer
+can see ratings in a different order.
 
-- `MODEL_REGISTRY`
-- `ModelRequirements`
-- `FitArtifacts`
-- Pydantic model profiles in `configs/models/`
-- `RatingsData`
-- history, explicit-feedback, cluster-artifact, metrics, manifest, profiling,
-  and cache builders
+## Try the control experiment
 
-Legacy CLI and experiment wrappers are retained only as tested delegation paths
-into the unified runner.
+With [uv](https://docs.astral.sh/uv/) installed, run these commands from the
+repository root. The tests generate their own ratings and need no MovieLens files.
 
-## Setup
-
-The dependency source of truth is `pyproject.toml` and `uv.lock`.
-
-```powershell
+```sh
 uv sync --extra dev --locked
+uv run --no-sync recsys-lab bootstrap-check
+uv run --no-sync pytest -q -s tests/unit/test_cluster_ablation.py
+uv run --no-sync pytest -q tests/integration/test_unified_pipeline_smoke_all_models.py
 ```
 
-Basic local checks:
+The [control](tests/unit/test_cluster_ablation.py) trains on nine ratings with
+two and three clusters. It records the order of the ratings in the first
+run and replays it in the second. The table shows the largest absolute
+difference between the two models' predictions on those nine ratings.
 
-```powershell
-.venv\Scripts\python.exe -m recsys_lab.cli.main bootstrap-check
-.venv\Scripts\ruff.exe check .
-.venv\Scripts\python.exe -m pytest
-.venv\Scripts\python.exe -m mypy --ignore-missing-imports --follow-imports=skip --no-incremental src/recsys_lab/utils/paths.py src/recsys_lab/metrics/errors.py src/recsys_lab/config/loader.py
-```
+| Cluster weight | Order of ratings | Maximum difference |
+| ---: | --- | ---: |
+| 0 | Default shuffle, same seed | 0.003210 |
+| 0 | Identical order | 0.000000 |
+| 0.05 | Identical order | 0.012487 |
 
-The Mypy command is a scoped smoke gate only. It is not a full repository
-type-safety claim.
+This explains how scores *can* differ at zero weight. The last row shows that
+the predictions respond to clustering. To measure whether they improve, the
+next comparison should vary only `alpha` within each MovieLens split and
+model seed, then report paired differences in held-out RMSE.
 
-## Canonical Commands
+## Data and methods
 
-Unified training entry point:
+The repository includes six [models](src/recsys_lab/models/registry.py) for
+explicit ratings. It uses training data to construct histories and clusters.
+The [model equations](docs/math/models/cb_svdpp.md) and
+[departures from the paper](docs/methodology/deviations_from_paper.md) describe
+the implementation. The experiments measure rating errors. They do not
+evaluate recommendation rankings or forecasts of future behavior.
 
-```powershell
-.venv\Scripts\python.exe -m recsys_lab.cli.main train --model biased_mf --processed-manifest data/processed/ml100k/manifest.json --model-config configs/models/biased_mf.yaml --runtime-config configs/runtime/base.yaml --device-config configs/runtime/devices/local_i5_2500k_24gb.yaml
-```
+The MovieLens scores above come from historical runs. The repository includes their
+[experiment notes](docs/evidence/current_evidence_index.md) and configurations.
+MovieLens data and generated run directories are excluded. See the
+[report](docs/report/project_report.md) and [evaluation protocol](docs/evaluation_protocol.md)
+for split definitions, resource limits and the larger datasets.
 
-Current artifact-derived report table:
+For local experiments, `uv run --no-sync recsys-lab train --help` lists the
+inputs for training a model. [Contributing](CONTRIBUTING.md) describes how
+to record the configuration and results.
 
-```powershell
-.venv\Scripts\python.exe scripts\collect_results.py
-```
-
-## Current Evidence
-
-Use `docs/evidence/current_evidence_index.md` for current evidence navigation.
-The README intentionally does not list every evidence note.
+<details>
+<summary>Benchmark coverage and development checks</summary>
 
 Current clean benchmark anchors:
 
-| Dataset | Claimable Scope |
+| Dataset | Coverage |
 | --- | --- |
-| `ml100k` | Clean multi-seed anchors for `biased_mf`, `svdpp`, `cb_svdpp`, and `cb_asvdpp`. |
+| `ml100k` | Clean multi-seed anchors for biased MF, SVD++, CB-SVD++ and CB-ASVD++. |
 | `ml1m` | Clean matched multi-seed comparison for `biased_mf` vs `cb_svdpp`. |
-| `ml10m` | Clean matched multi-seed comparison for documented transfer profiles. |
-| `ml20m` | Clean `biased_mf` baseline anchor plus archived/resource evidence for clustering-model attempts; no final model-comparison claim. |
+| `ml10m` | The comparison covers the two documented transfer profiles. |
+| `ml20m` | Resource limits prevented a complete comparison. |
 
-Current generated run indexes:
+The [results matrix](docs/publish_readiness_matrix.md) makes no final `ml1m cb_asvdpp` benchmark-anchor claim.
+The historical release tag is `submission-2026-05-02-r10`.
 
-- `docs/evidence/runs/ml100k_run_index.md`
-- `docs/evidence/runs/ml1m_run_index.md`
-- `docs/evidence/runs/ml10m_run_index.md`
-- `docs/evidence/runs/ml20m_run_index.md`
+```sh
+uv run --no-sync ruff check .
+uv run --no-sync pytest -q
+uv run --no-sync mypy --ignore-missing-imports --follow-imports=skip --no-incremental src/recsys_lab/utils/paths.py src/recsys_lab/metrics/errors.py src/recsys_lab/config/loader.py
+```
 
-## Claim Boundary
+The Mypy command is a scoped smoke gate only. It checks the three files listed above.
 
-The final claim boundary is controlled by:
+</details>
 
-- `docs/publish_readiness_matrix.md`
-- `docs/evaluation_protocol.md`
-- `docs/evidence/current_evidence_index.md`
-- `docs/report/project_report.md`
-
-Non-claims remain explicit:
-
-- no exact paper reproduction claim
-- no exact optimizer-faithful CB training claim
-- no final `ml20m` model-comparison claim
-- no final `ml1m cb_asvdpp` benchmark-anchor claim
-- no ranking-performance claim
-- no genre, tag, or content-feature usage claim
-- no production-readiness claim
-- no unqualified `better`, `faster`, or `scalable` claim
+The [MIT license](LICENSE) covers the project code and documentation.
+External datasets and papers retain their own terms.

@@ -21,7 +21,6 @@ def _prepare_synthetic_tuning_repo(
     actual_repo_root: Path,
 ) -> tuple[Path, Path, Path, Path, Path]:
     repo_root = tmp_path / "repo"
-    _write_text(repo_root / "AGENTS.md", "# Test Repo\n")
     _write_text(repo_root / "pyproject.toml", "[project]\nname = 'test-repo'\nversion = '0.0.0'\n")
 
     schema_dir = repo_root / "schema" / "reporting"

@@ -6,7 +6,7 @@ from pathlib import Path
 def discover_repo_root(start: Path | None = None) -> Path:
     current = (start or Path.cwd()).resolve()
     for candidate in (current, *current.parents):
-        if (candidate / "pyproject.toml").exists() and (candidate / "AGENTS.md").exists():
+        if (candidate / "pyproject.toml").is_file() and (candidate / "schema" / "reporting").is_dir():
             return candidate
     raise FileNotFoundError("could not discover repo root from current path")
 
@@ -14,7 +14,6 @@ def discover_repo_root(start: Path | None = None) -> Path:
 def required_repo_paths(repo_root: Path) -> dict[str, Path]:
     return {
         "pyproject": repo_root / "pyproject.toml",
-        "agents": repo_root / "AGENTS.md",
         "docs": repo_root / "docs",
         "configs": repo_root / "configs",
         "data": repo_root / "data",

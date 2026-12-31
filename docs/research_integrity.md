@@ -4,7 +4,7 @@ Diese Datei ist nicht mehr kanonisch.
 
 Die kanonischen Quellen fuer methodische und operative Integritaet sind jetzt:
 
-- [AGENTS.md](../AGENTS.md)
+- [CONTRIBUTING.md](../CONTRIBUTING.md)
 - [docs/project_master_plan.md](project_master_plan.md)
 - [docs/repo_governance.md](repo_governance.md)
 - [docs/environment_contract.md](environment_contract.md)

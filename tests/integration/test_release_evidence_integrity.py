@@ -14,7 +14,7 @@ RELEASE_FACING_DOCS = (
 )
 PUBLIC_MARKDOWN_LINK_DOCS = (
     *RELEASE_FACING_DOCS,
-    REPO_ROOT / "AGENTS.md",
+    REPO_ROOT / "CONTRIBUTING.md",
     REPO_ROOT / "data" / "README.md",
     REPO_ROOT / "docs" / "architecture.md",
     REPO_ROOT / "docs" / "evidence" / "README.md",
