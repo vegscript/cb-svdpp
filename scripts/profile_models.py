@@ -163,14 +163,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dataset", choices=["ml100k", "ml1m", "ml10m", "ml20m", "ml32m"])
     parser.add_argument("method", choices=["cb", "svd", "bayes"])
-    parser.add_argument("--curve", action="store_true", help="time each validation checkpoint")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--curve", action="store_true", help="time each validation checkpoint")
+    mode.add_argument("--ablation", action="store_true", help="compare fixed CB cluster assignments")
     parser.add_argument("--seed", type=int, choices=[1, 3, 7], default=1)
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--overrides", type=json.loads, default={})
     selection.add_argument("--candidate", type=int, help="frozen zero-based 1M screening index")
     args = parser.parse_args()
-    if not isinstance(args.overrides, dict) or (not args.curve and (args.overrides or args.seed != 1)):
-        parser.error("seed changes and JSON profile overrides require --curve")
+    if args.ablation and args.method != "cb":
+        parser.error("--ablation requires cb")
+    if not isinstance(args.overrides, dict) or (
+        not (args.curve or args.ablation) and (args.overrides or args.seed != 1)
+    ):
+        parser.error("seed changes and JSON profile overrides require --curve or --ablation")
     if len(os.sched_getaffinity(0)) != 1:
         parser.error("pin the reference process to one logical CPU")
     if subprocess.check_output(["git", "status", "--porcelain"]):
@@ -197,8 +203,14 @@ def main():
         raise ValueError("dataset mismatch")
     split = random_split_with_train_coverage(data, seed=split_seed)
     partitioned = perf_counter()
-    run = trajectory if args.curve else profile
-    result = run(split.train, split.validation, trial, seed=args.seed)
+    if args.ablation:
+        from scripts.cluster_control import ablation
+
+        result = ablation(split.train, split.validation, trial, args.seed)
+        result.update(split_identity(split.train, split.validation))
+    else:
+        run = trajectory if args.curve else profile
+        result = run(split.train, split.validation, trial, seed=args.seed)
     result.update(
         method=args.method,
         candidate=args.candidate,

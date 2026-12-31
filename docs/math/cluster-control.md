@@ -50,3 +50,18 @@ initialization within seed. They are neither independent model seeds nor
 a test of significance. The zero contrast also changes the individual
 factor weight and group participation. Only the permutation contrast
 holds both fixed. No hyperparameter selection or held-out scoring.
+
+Run from a clean checkout within the study's single-core allocation.
+
+```sh
+out=artifacts/benchmarks/ablation-100k
+mkdir "$out" || exit 1
+for seed in 1 3 7; do
+    taskset -c "$CPU" python -m scripts.profile_models ml100k cb --ablation \
+        --overrides '{"sgd_order":"user"}' --seed "$seed" > "$out/$seed.json" || exit 1
+done
+```
+
+The driver stops on any zero-weight discrepancy. The learned assignment
+is computed once per seed and reused. These runs cannot support timing
+comparisons between methods.
