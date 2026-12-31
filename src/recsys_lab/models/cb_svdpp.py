@@ -17,6 +17,7 @@ from recsys_lab.data.histories import (
     validate_user_history_index,
 )
 from recsys_lab.data.processed import RatingsData
+from recsys_lab.metrics import rmse
 from recsys_lab.models.inference import build_user_context_cache
 
 
@@ -79,6 +80,7 @@ class CBSVDppRecommender:
         self.rating_min = 0.0
         self.rating_max = 0.0
         self.epoch_durations_seconds: list[float] = []
+        self.validation_rmse: list[float] = []
         self._user_context_cache: np.ndarray | None = None
         self._mixed_item_factors_cache: np.ndarray | None = None
 
@@ -121,6 +123,7 @@ class CBSVDppRecommender:
         self,
         data: RatingsData,
         *,
+        validation: RatingsData | None = None,
         user_histories: UserHistoryIndex | None = None,
         user_cluster_histories: UserClusterCountIndex | None = None,
     ) -> "CBSVDppRecommender":
@@ -177,6 +180,7 @@ class CBSVDppRecommender:
         order = data.training_row_indices()
         ratings = np.ascontiguousarray(data.base_ratings, dtype=parameter_dtype)
         self.epoch_durations_seconds = []
+        self.validation_rmse = []
         self._user_context_cache = None
         self._mixed_item_factors_cache = None
 
@@ -185,6 +189,11 @@ class CBSVDppRecommender:
             shuffle.shuffle(order)
             _epoch(self, order, user_ids, item_ids, ratings)
             self.epoch_durations_seconds.append(perf_counter() - epoch_started)
+            if validation is not None:
+                self._user_context_cache = None
+                self._mixed_item_factors_cache = None
+                predictions = self._score(validation.user_ids, validation.item_ids, clip=True)
+                self.validation_rmse.append(rmse(validation.ratings, predictions))
 
         self._check_parameters()
         self.is_fitted = True
@@ -361,6 +370,9 @@ class CBSVDppRecommender:
     ) -> np.ndarray:
         if not self.is_fitted:
             raise RuntimeError("cb_svdpp is not fitted")
+        return self._score(user_ids, item_ids, clip=clip)
+
+    def _score(self, user_ids: np.ndarray, item_ids: np.ndarray, *, clip: bool) -> np.ndarray:
         if (
             self.user_bias is None
             or self.item_bias is None

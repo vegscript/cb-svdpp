@@ -129,3 +129,24 @@ def test_reject_unsafe_ids_and_invalid_hyperparameters():
         model.config = replace(model.config, lambda_qC=value)
         with pytest.raises(ValueError, match="lambda_qC"):
             model.fit(data)
+
+
+def test_validation_curve_reproduces_each_training_prefix():
+    from dataclasses import replace
+
+    from recsys_lab.metrics import rmse
+
+    model, data = toy(repeats=5)
+    train = data.subset(np.array([1, 3, 0]), name="train")
+    valid = data.subset(np.array([2, 4]), name="valid")
+    model.fit(train, validation=valid)
+    curve = model.validation_rmse.copy()
+    expected = model.predict_dataset(valid)
+    assert len(curve) == 2
+    for epoch, value in enumerate(curve, 1):
+        model.config = replace(model.config, epochs=epoch)
+        model.fit(train)
+        assert not model.validation_rmse
+        assert rmse(valid.ratings, model.predict_dataset(valid)) == value
+    np.testing.assert_array_equal(expected, model.predict_dataset(valid))
+    np.testing.assert_array_equal(model.user_histories.item_indices, [0, 1, 3])
