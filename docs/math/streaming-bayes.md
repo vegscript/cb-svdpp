@@ -36,3 +36,30 @@ On MovieLens 100K split 1103, seed 1, use rank 32, T = 128 and S = 64.
 Compare final raw validation scores and clipped RMSE with the original
 stored predictor under the same thresholds. Report memory from fresh
 processes separately. A one-off observation supports no speed claim.
+
+## Result
+
+At `f7edd6a` the small fixtures passed, including every retained prefix
+of four chains. Run `pytest -q tests/unit/test_stream_bayes.py` with
+the comparison extra installed. For the 100K check run
+`BayesianTrial().fit(model, train, design(train))` with
+`model = BayesianTrial().model(1)` and compare
+`model.predict(design(validation))` against
+`posterior_mean(BayesianTrial(), train, validation, 1)` in
+`scripts.stream_bayes`. Use the split above and one process per variant.
+
+All 10,000 raw validation scores were bitwise identical on the U300.
+Their float64 SHA-256 was
+`74ef28f1978a2efdb45b113644aa22ee44e328266ad2bc5f5e26db4ed045a0cc`.
+Clipped RMSE was 0.9150433431603605 in both cases. The full predictor
+held 44,352,512 bytes of draw parameters. The streamed version retained
+693,008 bytes plus 80,000 bytes for the sum.
+
+| Variant | Peak process RSS (MiB) | Fit through validation (s) |
+|---|---:|---:|
+| Stored | 302.65 | 20.82 |
+| Streamed | 261.51 | 22.54 |
+
+This single pair used one pinned logical CPU under shared load. Peak RSS
+was 13.6% lower. Elapsed time was higher. The streamed path targets
+memory-constrained validation, with no inference speed claim.
