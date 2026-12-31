@@ -118,3 +118,34 @@ validation RMSEs and the [two previous hashes](learning-rate.md) on
 100K. Fitted and reloaded models matched the reference for both orders,
 including fallback ranks. The full suite passed 316 checks with three
 historical artifact checks skipped.
+
+## Parallel cold prediction
+
+At a fixed model state, user u's context reads only immutable factors
+and history entries and writes only output row u. Each rating prediction
+likewise reads immutable caches and writes one scalar at its original
+position. For N rows and P workers use contiguous ranges with boundaries
+j floor(N/P) + min(j, N mod P), j = 0,…,P. The first boundary is zero,
+the last N and consecutive lengths differ by at most one. These disjoint
+ranges cover the whole output. Keep both history reductions and the
+dot-product tree entirely within the worker responsible for each row.
+Join all workers before exposing a cache or predictions. Scratch space
+for context reductions becomes O(Pk). Training updates and RMSE reduction
+remain serial. Concurrent mutation of a model or its arrays is unsupported.
+
+Use one worker by default. Compare one and two workers for the full
+cold raw prediction call on 1M and 20M, using the rank-96 initialization,
+assignments and splits above. Use the same two separate physical cores
+on the U300 for both arms, with single-thread numerical libraries.
+Only the number of native workers changes. Clear both model caches
+before each call and preselect the validation IDs. Include ID checks,
+allocation, thread launch and join, all context and item mixing work and
+pair scoring. Exclude clipping, hashing, errors and SGD. Report wall
+and process CPU times separately. Apply the same timing rule per release.
+
+Require identical contexts, mixed item vectors and raw scores for
+every pair, including the hashes recorded before the native changes.
+Check repeated and empty inputs, uneven work, invalid IDs on a worker,
+float32 and float64 parameters, and both orders during fitted validation.
+A timing improvement here concerns prediction only. Do not mix these
+measurements into the single-core model comparison.
