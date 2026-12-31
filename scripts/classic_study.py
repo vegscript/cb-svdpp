@@ -126,13 +126,14 @@ class BayesianTrial:
             rank=self.rank, random_seed=seed, alpha_0=self.alpha_0, beta_0=self.beta_0, gamma_0=self.gamma_0
         )
 
-    def fit(self, model, train, features):
+    def fit(self, model, train, features, *, callback=None):
         model.fit(
             features,
             train.ratings.astype(float),
             n_iter=self.iterations,
             n_kept_samples=self.retained,
             grouping=[0] * train.n_users + [1] * train.n_items,
+            callback=callback,
         )
 
 
