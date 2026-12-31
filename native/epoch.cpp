@@ -45,6 +45,28 @@ void check_history(const Array<const Offset>& ptr, const Array<const Id>& ids,
     check_ids(ids, items);
 }
 
+// Two one-hot entries per selected rating. Do not retain copies of the ID columns.
+nb::object pair_columns(Array<const Offset> rows, Array<const Id> users, Array<const Id> items,
+                        Id n_users, Id n_items) {
+    require(users.size() == items.size() && n_users > 0 && n_items > 0 &&
+            Offset(n_users) + n_items <= INT32_MAX && rows.size() <= INT32_MAX / 2,
+            "unsupported sparse design dimensions");
+    auto result = nb::module_::import_("numpy").attr("empty")(2 * rows.size(), "int32");
+    auto indices = nb::cast<Array<Id>>(result, false);
+    {
+        nb::gil_scoped_release release;
+        for (size_t t = 0; t < rows.size(); ++t) {
+            const size_t r = rows(t);
+            require(r < users.size(), "invalid sparse design row");
+            const auto u = users(r), i = items(r);
+            require(u >= 0 && u < n_users && i >= 0 && i < n_items, "invalid sparse design ID");
+            indices(2 * t) = u;
+            indices(2 * t + 1) = n_users + i;
+        }
+    }
+    return result;
+}
+
 // Stable counting sort by a dense user priority. Keep input order untouched
 // for the next epoch's shuffle and for exact checkpoint replay.
 nb::object group_order(Array<const Offset> order, Array<const Id> users, Array<const Offset> priority) {
@@ -329,6 +351,8 @@ NB_MODULE(_native, m) {
     bind_scores(&score_pairs<double>);
     m.def("contexts", &contexts<float>, nb::arg("model"), nb::arg("user_factors").noconvert());
     m.def("contexts", &contexts<double>, nb::arg("model"), nb::arg("user_factors").noconvert());
+    m.def("pair_columns", &pair_columns, nb::arg("rows").noconvert(), nb::arg("users").noconvert(),
+          nb::arg("items").noconvert(), nb::arg("n_users"), nb::arg("n_items"));
     m.def("group_order", &group_order, nb::arg("order").noconvert(), nb::arg("users").noconvert(),
           nb::arg("priority").noconvert());
     auto bind = [&](const char* name, auto fn) {

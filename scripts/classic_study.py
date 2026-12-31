@@ -14,6 +14,7 @@ import numpy as np
 import psutil
 from threadpoolctl import threadpool_limits
 
+from recsys_lab import _native
 from recsys_lab.clustering.latent_kmeans import induce_train_only_clusters
 from recsys_lab.data.processed import load_ratings_data_from_manifest
 from recsys_lab.data.splitters import random_split_with_train_coverage
@@ -101,10 +102,30 @@ def design(data):
     """Two active features per rating. Their only interaction is the user-item dot product."""
     from scipy.sparse import csr_matrix
 
-    idx = np.column_stack((data.user_ids, data.n_users + data.item_ids)).ravel()
-    return csr_matrix(
-        (np.ones(idx.size), idx, np.arange(0, idx.size + 1, 2)), shape=(len(data), data.n_users + data.n_items)
-    )
+    n, width = len(data), data.n_users + data.n_items
+    if max(2 * n, width) > np.iinfo(np.int32).max or min(data.n_users, data.n_items) <= 0:
+        raise ValueError("unsupported sparse design dimensions")
+    u, i = data.base_user_ids, data.base_item_ids
+    if data.row_indices is not None and u.dtype == i.dtype == np.int32:
+        idx = _native.pair_columns(
+            np.ascontiguousarray(data.row_indices),
+            np.ascontiguousarray(u),
+            np.ascontiguousarray(i),
+            data.n_users,
+            data.n_items,
+        )
+    else:
+        rows = data.row_indices
+        if rows is not None and n and (rows.min() < 0 or rows.max() >= len(u)):
+            raise ValueError("invalid sparse design row")
+        idx = np.empty(2 * n, dtype=np.int32)
+        for side, (ids, limit) in enumerate(((data.user_ids, data.n_users), (data.item_ids, data.n_items))):
+            if ids.dtype.kind not in "iu" or (n and (ids.min() < 0 or ids.max() >= limit)):
+                raise ValueError("invalid sparse design ID")
+            idx[side::2] = ids
+        idx[1::2] += data.n_users
+    offsets = np.arange(0, 2 * n + 1, 2, dtype=np.int32)
+    return csr_matrix((np.ones(2 * n), idx, offsets), shape=(n, width))
 
 
 @dataclass(frozen=True)
@@ -131,7 +152,7 @@ class BayesianTrial:
     def fit(self, model, train, features, *, callback=None):
         model.fit(
             features,
-            train.ratings.astype(float),
+            train.ratings,  # myFM 0.4.0 converts the response to float64 internally.
             n_iter=self.iterations,
             n_kept_samples=self.retained,
             grouping=[0] * train.n_users + [1] * train.n_items,

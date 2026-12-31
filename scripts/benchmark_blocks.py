@@ -6,7 +6,7 @@ import json
 import os
 import resource
 import subprocess
-from copy import deepcopy
+from copy import copy, deepcopy
 from pathlib import Path
 from time import perf_counter_ns, process_time_ns
 
@@ -19,7 +19,7 @@ from recsys_lab.data.splitters import random_split_with_train_coverage
 from recsys_lab.models.cb_svdpp import CBSVDppConfig, CBSVDppRecommender
 from recsys_lab.models.inference import build_user_context_cache, score_pairs
 from scripts.check_blocks import fixed_order
-from scripts.classic_study import fingerprint
+from scripts.classic_study import design, fingerprint
 
 
 def summarize(pairs, baseline="direct", candidate="blocked"):
@@ -137,17 +137,41 @@ def validation_kernel(dataset, *, scoring):
     )
 
 
+def sparse_design(dataset):
+    from scipy.sparse import csr_matrix
+
+    split, seed = training_split(dataset)
+
+    def reference(data):
+        idx = np.column_stack((data.user_ids, data.n_users + data.item_ids)).ravel()
+        return csr_matrix(
+            (np.ones(idx.size), idx, np.arange(0, idx.size + 1, 2)), shape=(len(data), data.n_users + data.n_items)
+        )
+
+    def checksum(_, matrix):
+        return [fingerprint(a) for a in (matrix.data, matrix.indices, matrix.indptr)]
+
+    kernels = {"numpy": reference, "native": design}
+    # Each shallow copy starts without materialized ID selections and shares the same base arrays.
+    result = paired(kernels, lambda: (copy(split.train),), checksum)
+    if result["hashes"]["numpy"] != result["hashes"]["native"]:
+        raise ValueError("training design mismatch")
+    return dict(dataset=dataset, split_seed=seed, rows=len(split.train), **result)
+
+
 def main():
     if len(os.sched_getaffinity(0)) != 1 or subprocess.check_output(["git", "status", "--porcelain"]):
         raise SystemExit("use one pinned CPU and a clean checkout")
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
-    for flag in ("--grouping", "--contexts", "--scoring"):
+    for flag in ("--grouping", "--contexts", "--scoring", "--design"):
         modes.add_argument(flag, choices=["ml1m", "ml20m", "ml32m"])
     options = parser.parse_args()
     if options.grouping:
         results = [("grouping", grouping(options.grouping))]
+    elif options.design:
+        results = [("design", sparse_design(options.design))]
     elif options.contexts or options.scoring:
         mode = "scoring" if options.scoring else "contexts"
         results = [(mode, validation_kernel(options.scoring or options.contexts, scoring=bool(options.scoring)))]

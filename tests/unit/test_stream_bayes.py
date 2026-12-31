@@ -61,3 +61,32 @@ def test_clip_only_after_averaging(monkeypatch):
     monkeypatch.setattr(BayesianTrial, "fit", fake_fit)
     actual = posterior_mean(BayesianTrial(iterations=3, retained=2), data, data, 1)
     np.testing.assert_array_equal(actual, np.full(len(data), 2.0))
+
+
+def test_design_preserves_sparse_order_and_avoids_selected_id_caches():
+    _, data = fixture_model(0.08, "float32", 7, 0.03)
+    for indices in (None, np.array([3, 0, 3, 1, 7]), np.array([], np.int64), np.arange(8)[::-2]):
+        rows = data if indices is None else data.subset(indices, name="selected")
+        features = design(rows)
+        assert rows._materialized_user_ids is rows._materialized_item_ids is None
+        assert features.has_canonical_format and features.shape == (len(rows), data.n_users + data.n_items)
+        assert features.indices.dtype == features.indptr.dtype == np.int32
+        assert features.data.dtype == np.float64
+        np.testing.assert_array_equal(features.indptr, 2 * np.arange(len(rows) + 1))
+        np.testing.assert_array_equal(features.data, np.ones(2 * len(rows)))
+        np.testing.assert_array_equal(features.indices[::2], rows.user_ids)
+        np.testing.assert_array_equal(features.indices[1::2], data.n_users + rows.item_ids)
+
+
+def test_sparse_design_rejects_invalid_offsets_and_ids():
+    _, data = fixture_model(0.08, "float32", 7, 0.03)
+    for r in [-1, len(data)]:
+        with pytest.raises(ValueError, match="design row"):
+            design(data.subset(np.array([r]), name="bad"))
+    for value in [-1, data.n_items]:
+        data.base_item_ids[2] = value
+        with pytest.raises(ValueError, match="design ID"):
+            design(data.subset(np.array([2]), name="bad"))
+    data.n_items = 2**31 - data.n_users
+    with pytest.raises(ValueError, match="dimensions"):
+        design(data)
