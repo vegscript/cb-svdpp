@@ -165,3 +165,23 @@ The one-minute load average ranged from 19.38 to 20.52 on this shared
 six-thread laptop. These are local results for a contiguous user order.
 They do not estimate total fit time, performance on the workstation or
 speed on shuffled individual ratings.
+
+### Stable user grouping
+
+For shuffled rating rows r, let key(r) = priority[user[r]]. Priorities
+are a permutation of the integers 0 through U−1. Count training rows
+per key, including repeated ratings. An exclusive prefix sum gives the
+first position of each key. Scan the shuffled order again and place each
+row at its key's next free position. The intervals are disjoint and
+cover the entire output. For a given key the write cursor increases in
+input order, proving stability. This produces the same permutation as
+the original NumPy stable argsort in O(N+U) operations with U cursors
+besides the N output indices. The RNG and checkpoint state stay unchanged.
+
+Require bitwise equality to NumPy for all ordered rows, including
+subsets, duplicate ratings, missing users and random priorities. Also
+require matching fitted parameters and validation predictions. On 1M
+and 20M measure only grouping of the shuffled training rows with the
+study splits, excluding shuffle and priority generation equally from
+both arms. Follow the [paired timing rule](../scaling-study.md). No
+test scoring. Reject a speed claim on any dataset that misses the rule.
