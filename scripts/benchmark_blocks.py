@@ -1,4 +1,4 @@
-"""Measure one fixed-order native epoch or the stable grouping step in isolation."""
+"""Measure a fixed-order epoch, stable grouping or context construction in isolation."""
 
 import argparse
 import hashlib
@@ -16,6 +16,8 @@ from threadpoolctl import threadpool_limits
 from recsys_lab import _native
 from recsys_lab.data.processed import load_ratings_data_from_manifest
 from recsys_lab.data.splitters import random_split_with_train_coverage
+from recsys_lab.models.cb_svdpp import CBSVDppConfig, CBSVDppRecommender
+from recsys_lab.models.inference import build_user_context_cache
 from scripts.check_blocks import fixed_order
 from scripts.classic_study import fingerprint
 
@@ -66,13 +68,18 @@ def measure(initial, args):
     return dict(order=fingerprint(args[0]), **paired(kernels, lambda: (deepcopy(initial), *args), checksum))
 
 
-def grouping(dataset):
+def training_split(dataset):
     (manifest,) = Path("data/processed", dataset).glob("*_manifest.json")
     data = load_ratings_data_from_manifest(manifest, prefer_interaction_arrays=True)
     if data.name != dataset:
         raise ValueError("dataset mismatch")
     seed = 1103 if dataset == "ml1m" else 2909
-    train = random_split_with_train_coverage(data, seed=seed).train
+    return random_split_with_train_coverage(data, seed=seed), seed
+
+
+def grouping(dataset):
+    split, seed = training_split(dataset)
+    train = split.train
     order = train.training_row_indices()
     np.random.default_rng([1, 2]).shuffle(order)
     priority = np.random.default_rng([1, 3, 0]).permutation(train.n_users)
@@ -87,18 +94,47 @@ def grouping(dataset):
     return dict(dataset=dataset, split_seed=seed, rows=len(order), order=fingerprint(order), **result)
 
 
+def contexts(dataset):
+    split, seed = training_split(dataset)
+    train = split.train
+    model = CBSVDppRecommender(
+        CBSVDppConfig(latent_dim=96, seed=1, epochs=0, alpha=0.08, init_std=0.018),
+        user_clusters=np.arange(train.n_users, dtype=np.int32) % 64,
+        item_clusters=np.arange(train.n_items, dtype=np.int32) % 128,
+        n_user_clusters=64,
+        n_item_clusters=128,
+    ).fit(train)
+
+    def reference():
+        return build_user_context_cache(
+            n_users=train.n_users, context_dim=96, build_user_context=model._compute_user_context
+        )
+
+    kernels = {"numpy": reference, "native": lambda: _native.contexts(model, model.user_factors)}
+    result = paired(kernels, lambda: (), lambda _, rows: fingerprint(rows))
+    if result["hashes"]["numpy"] != result["hashes"]["native"]:
+        raise ValueError("context mismatch")
+    predictions = model.predict_dataset(split.validation, clip=False)
+    return dict(
+        dataset=dataset, split_seed=seed, rows=len(split.validation), predictions=fingerprint(predictions), **result
+    )
+
+
 def main():
     if len(os.sched_getaffinity(0)) != 1 or subprocess.check_output(["git", "status", "--porcelain"]):
         raise SystemExit("use one pinned CPU and a clean checkout")
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--grouping", choices=["ml1m", "ml20m", "ml32m"])
-    dataset = parser.parse_args().grouping
-    results = (
-        [("grouping", grouping(dataset))]
-        if dataset
-        else ((method, measure(model, args)) for method, model, args, _ in fixed_order())
-    )
+    modes = parser.add_mutually_exclusive_group()
+    for flag in ("--grouping", "--contexts"):
+        modes.add_argument(flag, choices=["ml1m", "ml20m", "ml32m"])
+    options = parser.parse_args()
+    if options.grouping:
+        results = [("grouping", grouping(options.grouping))]
+    elif options.contexts:
+        results = [("contexts", contexts(options.contexts))]
+    else:
+        results = ((method, measure(model, args)) for method, model, args, _ in fixed_order())
     for method, result in results:
         result.update(
             method=method,

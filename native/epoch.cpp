@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <stdexcept>
+#include <tuple>
 #include <vector>
 
 namespace nb = nanobind;
@@ -110,10 +111,8 @@ struct ImplicitBlock {
     }
 };
 
-// One rating at a time. Both mixed vectors are snapshots of the pre-update state.
-template <class T, bool blocked = false>
-void epoch(nb::handle model, Array<const Offset> order, Array<const Id> users,
-           Array<const Id> items, Array<const T> ratings) {
+template <class T>
+auto user_fields(nb::handle model, const Array<T, 2>& p) {
     auto history = model.attr("user_histories");
     auto groups = model.attr("user_cluster_histories");
     auto h = field<const Offset>(history, "indptr");
@@ -123,21 +122,62 @@ void epoch(nb::handle model, Array<const Offset> order, Array<const Id> users,
     auto c = field<const Id>(groups, "cluster_ids");
     auto count = field<const Id>(groups, "counts");
     auto uc = field<const Id>(model, "user_clusters");
-    auto ic = field<const Id>(model, "item_clusters");
-    auto bu = field<T>(model, "user_bias"), bi = field<T>(model, "item_bias");
-    auto p = field<T, 2>(model, "user_factors"), pc = field<T, 2>(model, "user_cluster_factors");
-    auto q = field<T, 2>(model, "item_factors"), qc = field<T, 2>(model, "item_cluster_factors");
+    auto pc = field<T, 2>(model, "user_cluster_factors");
     auto y = field<T, 2>(model, "implicit_factors"), yc = field<T, 2>(model, "implicit_cluster_factors");
     const auto k = p.shape(1);
-    require(k && q.shape(1) == k && pc.shape(1) == k && qc.shape(1) == k &&
-            y.shape(1) == k && yc.shape(1) == k, "inconsistent factor dimensions");
-    require(p.shape(0) == uc.size() && bu.size() == uc.size() && norm.size() == uc.size() &&
-            q.shape(0) == ic.size() && bi.size() == ic.size() && y.shape(0) == ic.size() &&
-            qc.shape(0) == yc.shape(0) && count.size() == c.size(), "inconsistent model dimensions");
-    require(users.size() == ratings.size() && items.size() == ratings.size(), "inconsistent ratings");
-    check_history(h, j, uc.size(), ic.size());
+    require(k && pc.shape(1) == k && y.shape(1) == k && yc.shape(1) == k, "inconsistent factor dimensions");
+    require(p.shape(0) == uc.size() && norm.size() == uc.size() && count.size() == c.size(),
+            "inconsistent model dimensions");
+    check_history(h, j, uc.size(), y.shape(0));
     check_history(g, c, uc.size(), yc.shape(0));
     check_ids(uc, pc.shape(0));
+    return std::tuple{h, j, norm, g, c, count, uc, pc, y, yc};
+}
+
+// Match the reference's separate double reductions, including their row order.
+template <class T>
+nb::object contexts(nb::handle model, Array<const T, 2> p) {
+    auto [h, j, norm, g, c, count, uc, pc, y, yc] = user_fields(model, p);
+    const auto k = p.shape(1);
+    const double a = nb::cast<double>(model.attr("config").attr("alpha")), b = 1 - a;
+    auto output = nb::module_::import_("numpy").attr("empty")(nb::make_tuple(uc.size(), k), "float64");
+    auto z = nb::cast<Array<double, 2>>(output, false);
+    {
+        nb::gil_scoped_release release;
+        std::vector<double> items(k), groups(k);
+        for (size_t u = 0; u < uc.size(); ++u) {
+            std::fill(items.begin(), items.end(), 0);
+            std::fill(groups.begin(), groups.end(), 0);
+            for (Offset m = h(u); m < h(u + 1); ++m)
+                for (size_t d = 0; d < k; ++d) items[d] += y(j(m), d);
+            for (Offset m = g(u); m < g(u + 1); ++m)
+                for (size_t d = 0; d < k; ++d) groups[d] += double(count(m)) * yc(c(m), d);
+            const double n = norm(u);
+            for (size_t d = 0; d < k; ++d) {
+                double value = b * p(u, d) + a * pc(uc(u), d);
+                if (h(u) != h(u + 1)) value += (n * b) * items[d];
+                if (g(u) != g(u + 1)) value += (n * a) * groups[d];
+                z(u, d) = value;
+            }
+        }
+    }
+    return output;
+}
+
+// One rating at a time. Both mixed vectors are snapshots of the pre-update state.
+template <class T, bool blocked = false>
+void epoch(nb::handle model, Array<const Offset> order, Array<const Id> users,
+           Array<const Id> items, Array<const T> ratings) {
+    auto p = field<T, 2>(model, "user_factors");
+    auto [h, j, norm, g, c, count, uc, pc, y, yc] = user_fields(model, p);
+    auto ic = field<const Id>(model, "item_clusters");
+    auto bu = field<T>(model, "user_bias"), bi = field<T>(model, "item_bias");
+    auto q = field<T, 2>(model, "item_factors"), qc = field<T, 2>(model, "item_cluster_factors");
+    const auto k = p.shape(1);
+    require(q.shape(1) == k && qc.shape(1) == k, "inconsistent factor dimensions");
+    require(bu.size() == uc.size() && q.shape(0) == ic.size() && bi.size() == ic.size() &&
+            y.shape(0) == ic.size() && qc.shape(0) == yc.shape(0), "inconsistent model dimensions");
+    require(users.size() == ratings.size() && items.size() == ratings.size(), "inconsistent ratings");
     check_ids(ic, qc.shape(0));
 
     auto config = model.attr("config");
@@ -243,6 +283,8 @@ void epoch(nb::handle model, Array<const Offset> order, Array<const Id> users,
 } // namespace
 
 NB_MODULE(_native, m) {
+    m.def("contexts", &contexts<float>, nb::arg("model"), nb::arg("user_factors").noconvert());
+    m.def("contexts", &contexts<double>, nb::arg("model"), nb::arg("user_factors").noconvert());
     m.def("group_order", &group_order, nb::arg("order").noconvert(), nb::arg("users").noconvert(),
           nb::arg("priority").noconvert());
     auto bind = [&](const char* name, auto fn) {

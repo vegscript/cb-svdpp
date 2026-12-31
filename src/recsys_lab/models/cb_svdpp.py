@@ -10,6 +10,7 @@ from time import perf_counter
 import numpy as np
 
 from recsys_lab._native import block_epoch as _block_epoch
+from recsys_lab._native import contexts as _contexts
 from recsys_lab._native import epoch as _epoch
 from recsys_lab._native import group_order as _group_order
 from recsys_lab.data.histories import (
@@ -409,11 +410,13 @@ class CBSVDppRecommender:
         if self.user_factors is None:
             raise RuntimeError("model parameters are not initialized")
         if self._user_context_cache is None:
-            self._user_context_cache = build_user_context_cache(
-                n_users=self.user_factors.shape[0],
-                context_dim=self.user_factors.shape[1],
-                build_user_context=self._compute_user_context,
-            )
+            # For rank one NumPy can use a pairwise reduction along the contiguous axis.
+            if self.user_factors.shape[1] == 1:
+                self._user_context_cache = build_user_context_cache(
+                    n_users=len(self.user_factors), context_dim=1, build_user_context=self._compute_user_context
+                )
+            else:
+                self._user_context_cache = _contexts(self, self.user_factors)
         return self._user_context_cache
 
     def _ensure_mixed_item_factors_cache(self) -> np.ndarray:
