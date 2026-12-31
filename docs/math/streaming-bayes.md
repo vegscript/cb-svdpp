@@ -187,3 +187,75 @@ without cached IDs for each kernel. Apply the study's paired timing rule
 for any speed claim. Compare the 100K seed-1 streamed reference to the
 recorded raw hash and all 64 retained validation points. Report matrix
 preparation separately from Gibbs training and stored draw capacity.
+
+### Paired results and storage implications
+
+On U300 CPU 1, compare `a9a3384` with `b8b06d2` in fresh processes.
+Import myFM, instantiate the seed-1 reference regressor, load and
+split, then call `design` on validation and training, in that order.
+Run the regressor's `_process_y` on the former double-cast response
+or the new unconverted response respectively. Read process peak RSS
+immediately after conversion, before hashing. The dtype, byte count and
+SHA-256 of all seven arrays matched on each release. The training splits
+also had identical row hashes. No sampling enters this measurement.
+
+| Release | Training / validation rows | CSR pair + response (bytes) | Old peak MiB | New peak MiB |
+|---|---:|---:|---:|---:|
+| 1M | 800,193 / 100,020 | 31,607,516 | 308.93 | 296.05 |
+| 20M | 16,001,072 / 2,000,026 | 632,039,328 | 1571.61 | 1288.74 |
+
+Run `python -m scripts.benchmark_blocks --design ml20m` or substitute
+`ml1m` for the training matrix alone. See the [complete paired
+timings](../design-timings.csv). Times are medians in milliseconds
+for ten measured pairs after two warmup pairs. Ratios summarize
+within-pair wall times with paired 95% bootstrap intervals. The
+last column covers both kernels in the same process.
+
+| Release | Original wall / CPU | Direct wall / CPU | Direct / original | Load range | Peak MiB |
+|---|---:|---:|---:|---:|---:|
+| 1M | 69.20 / 66.53 | 85.92 / 78.55 | 1.1721 [0.9007, 1.3689] | 15.14–15.24 | 289.41 |
+| 20M | 2432.40 / 2266.42 | 1968.99 / 1846.37 | 0.7747 [0.6782, 0.9149] | 13.44–15.99 | 1236.45 |
+
+All pairs completed and reproduced the original CSR hashes. The 1M
+median was slower and the interval includes parity. Only 20M passed
+the speed rule. Keep the direct path for its lower observed peak on
+both releases. This one-time cost says little about total fitting time.
+
+For 20M, U+I = 165,237. The following **calculated** decimal GB include
+only retained parameter values in the stored column, or one draw and
+the running validation sum in the streamed column.
+
+| Rank | Retained | Stored GB | Streamed GB |
+|---:|---:|---:|---:|
+| 32 | 64 | 2.792 | 0.060 |
+| 32 | 512 | 22.335 | 0.060 |
+| 96 | 256 | 32.825 | 0.144 |
+| 256 | 256 | 86.970 | 0.356 |
+
+The last three stored predictors exceed 20 GB even without any other
+allocations. Do not construct them under the project cap. Streaming
+avoids this term when the target rows are fixed. It cannot provide a
+resident model of the same size for arbitrary future requests.
+
+The streamed 100K replay at `b8b06d2` matched all 64 retained RMSE,
+draw-mean and draw-RMSE values from `74d7d4c` exactly and reproduced
+the raw score SHA-256 above. The input optimization changed no observed
+prediction on this check.
+
+### Sampler capacity check
+
+Run exactly one complete Gibbs sweep with rank 32 and seed 1 using the
+streamed path, no burn-in, one retained draw. Use 1M then 20M on the
+same splits as above. Use one pinned logical CPU, an isolated process,
+no swap and a local cgroup ceiling of 6,000,000,000 bytes or less.
+Stop on failure and report missing results. Verify the input, split,
+iteration count and finite predictions. Record peak RSS, the cgroup
+peak and CPU time, including a full validation pass. Do not rank
+models, select settings or extrapolate a fit time from one draw.
+This checks initial workspace demand. It cannot certify memory at
+larger rank or after long chains.
+
+```sh
+taskset -c "$CPU" python -m scripts.profile_models ml20m bayes --curve \
+    --overrides '{"iterations":1,"retained":1}'
+```
