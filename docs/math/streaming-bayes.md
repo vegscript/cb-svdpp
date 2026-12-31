@@ -160,3 +160,30 @@ below 400. The individual-draw RMSE also misses the R-hat and MCSE
 thresholds. Treat the MCSE estimates as provisional while mixing is
 poor. The reference was still improving appreciably. Vary burn-in and
 chain length separately within the subsequent search allowance.
+
+## Sparse input capacity
+
+The regression design has two ones in each row, at columns u and U+i.
+For n ratings with 32-bit column indices and offsets the CSR table needs
+16n bytes of double values, 8n of column indices and 4(n+1) of offsets.
+Thus a training and validation pair requires 28(n+m)+8 bytes. The
+training response passed to the sampler costs another 8n. These payloads
+exclude source rows, permutations, cached selections and sampler state.
+
+For a selected split the existing path also caches both selected ID arrays
+(8 bytes per row), creates 64-bit offsets before narrowing them and casts
+training ratings to double before myFM 0.4.0 does its own double conversion.
+Gather the two IDs directly into their final slots, emit int32 offsets
+only when representable and let the regressor convert its input once.
+Since 0 ≤ u < U and 0 ≤ i < I, the columns are strictly increasing in
+each row and disjoint. Check the source indices and bounds before access.
+Keep the exact order, including repeated pairs. No changes to the sampler.
+
+Before activation compare on 1M split 1103 and 20M split 2909. Require
+byte-identical CSR values, indices, offsets and converted training response
+and lower peak RSS through input preparation in separate fresh processes.
+Measure the training matrix construction separately using a fresh selection
+without cached IDs for each kernel. Apply the study's paired timing rule
+for any speed claim. Compare the 100K seed-1 streamed reference to the
+recorded raw hash and all 64 retained validation points. Report matrix
+preparation separately from Gibbs training and stored draw capacity.
