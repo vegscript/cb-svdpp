@@ -82,3 +82,23 @@ after one epoch on 80,020 training and 10,000 validation ratings.
 Both checks pass. This isolates rounding for the chosen order. It does
 not establish a speedup or measure the effect of replacing random rating
 order with user blocks. The default trainer still uses direct SGD.
+
+## Separate order experiment
+
+For the optional user order, draw the same full rating permutation as
+direct SGD. Give each user a distinct random priority from a separate
+NumPy stream seeded by [model seed, 3, zero-based epoch]. Stably order
+the shuffled ratings by this priority. Sorting is applied to a copy,
+so it does not change the next rating shuffle. The relative order of
+each user's observations is identical between arms. Every observation
+appears exactly once. Uniform random priorities make all user orders
+equally likely, independently of history length. This restriction
+eliminates interleaved orders and can change the learned model.
+
+On 100K split 1103 use the previous profiles unmodified at seeds 1, 3
+and 7. Record paired final validation RMSE differences (user minus
+rating) and each curve's minimum. Treat a mean final increase above
+0.001 or any increase above 0.003 as a failed drop-in replacement for
+that profile. Even a pass is a development check only. No selection,
+test scoring or change of default. Compare both orders again in the
+tuning budget before drawing conclusions on larger releases.
