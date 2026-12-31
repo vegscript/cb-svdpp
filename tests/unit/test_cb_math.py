@@ -198,3 +198,23 @@ def test_float32_matches_reference_through_vector_boundaries(rank, monkeypatch):
     model.fit(data)
     for name in params:
         np.testing.assert_allclose(getattr(model, name), params[name], atol=2e-7, rtol=2e-6)
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_chunked_epoch_after_reload_is_bitwise_identical(tmp_path, dtype):
+    from dataclasses import replace
+
+    model, data = toy(dtype=dtype, repeats=7)
+    model.config = replace(model.config, epochs=1, latent_dim=13)
+    model.fit(data)
+    expected = {name: getattr(model, name).copy() for name in model._shapes()}
+    model.config = replace(model.config, epochs=0)
+    model.fit(data)
+    order = data.training_row_indices()
+    np.random.default_rng([model.config.seed, 2]).shuffle(order)
+    for block in np.array_split(order, 3):
+        cb_svdpp._epoch(model, block, data.user_ids, data.item_ids, data.ratings)
+        model.save(tmp_path / "part.npz")
+        model = CBSVDppRecommender.load(tmp_path / "part.npz")
+    for name, value in expected.items():
+        np.testing.assert_array_equal(getattr(model, name), value)

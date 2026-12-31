@@ -104,3 +104,71 @@ CMAKE_ARGS=-DCB_NATIVE=ON uv sync --locked --extra dev --reinstall-package recsy
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 taskset -c 0 nice -n 8 .venv/bin/python scripts/benchmark_classic.py ml1m
 ```
+
+## Scaling beyond 1M
+
+Use the same rank-96 profile, seed 1 and split 1103 on the
+[10M](https://grouplens.org/datasets/movielens/10m/) and
+[20M](https://grouplens.org/datasets/movielens/20m/) GroupLens releases.
+These are capacity checks with one complete target epoch. The RMSE column
+is a validation diagnostic. Neither dataset was tuned or used to select
+the model. The number of training rows differs from the release size
+because validation and test ratings were held out.
+
+| Ratings | Train rows | Induction, s | SGD, s | Ratings/s | Peak RSS, MiB | Validation RMSE |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000,209 | 800,193 | 18.03 | 31.19 | 25,657 | 349 | 0.904863 |
+| 10,000,054 | 8,000,073 | 248.90 | 535.92 | 14,928 | 900 | 0.827691 |
+| 20,000,263 | 16,001,063 | 656.52 | 1373.06 | 11,654 | 1497 | 0.816058 |
+
+The executable at `008d1f7` is unchanged from `55af582`. The two larger
+datasets required 1,067 and 1,863 MiB respectively in the separate raw
+data preparation process. For 20M we reserved 3,300 MiB beyond the host's
+20% free-memory margin before model fitting. Induction includes 30 biased
+MF passes and K-means. Peak RSS covers the whole model process, including
+mapped inputs and scoring. Timings are descriptive observations under
+shared load.
+
+### Accounting for interruptions
+
+Two earlier unsegmented 10M attempts were interrupted, one by the
+memory limit. For recovery the scale harness initialized the model
+with zero target epochs, shuffled the training row indices once with
+`default_rng([1, 2])`, and passed consecutive slices of at most 500,000
+indices to the same native epoch function. Each successful slice saved
+the eight parameter blocks and its exclusive end position. The 20M run
+restarted during induction and later resumed from 12,000,000 and
+12,500,000 completed rows. Input, permutation, configuration, executable
+and revision hashes were checked on resume. The intervals cover each
+training row once in the accepted trajectory. SGD time sums completed
+kernel calls. It excludes checkpoint I/O, restarts and discarded work.
+It cannot be interpreted as uninterrupted end-to-end time.
+
+For a fixed permutation each slice composes the very same per-rating
+updates. Scratch vectors are fully overwritten before use. Thus function
+composition across adjacent slices gives the original epoch. The 1M
+segmented digest matched the unsegmented measurement exactly. Use
+`scripts/benchmark_classic.py ml10m` or `ml20m` for the continuous
+equivalent. The segmented runs produced the following SHA-256 values
+using the driver's array order.
+
+| Dataset | Digest |
+| --- | --- |
+| 1M | `0a69c112745d67bd0309b8787107723e15e9f4aa0fbbb855330f3bbc0bdea6c6` |
+| 10M | `5680d8b21b022cb0b5acd9c2e0ae5019757ba3ea07b4d44811363d12239ffd53` |
+| 20M | `27f7129aea304dc8636807adf27188f7315890e106ab645182ac7cbe4825fcb7` |
+
+### Limits
+
+At 20M, one pass visits 6,551,343,647 history entries and 1,083,015,303
+cluster entries in each of two loops. Longer histories increase work per
+rating. User-block updates would change SGD order and require a fresh
+quality study.
+
+One billion ratings remains a design target. For that size two int32 ID
+columns and float32 ratings alone require 12 GB. The 80% training split
+adds 6.4 GB of int64 training indices, another 6.4 GB for the shuffle and
+up to 3.2 GB for unique int32 history items. That already reaches 28 GB
+before biases, factors, cluster histories, validation indices or scratch
+space. Memory mapping can reduce residency but a direct in-memory run
+would exceed the laptop's 24 GB. No billion-row throughput is inferred.

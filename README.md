@@ -29,7 +29,9 @@ On one Intel U300 performance core the median time for the 1M benchmark
 fell from 98.76 to 55.93 seconds and peak RSS from 2,075 to 343 MiB.
 This workload includes cluster induction, one target epoch and scoring.
 All ten pairs produced identical parameter and prediction digests.
-See the [build flags, paired measurements and limitations](docs/classic-performance.md).
+The [scaling runs](docs/classic-performance.md#scaling-beyond-1m) completed
+one pass over 8.0 and 16.0 million training ratings on MovieLens 10M and
+20M. See the [build flags, paired measurements and limitations](docs/classic-performance.md).
 
 ## Build and verify
 
