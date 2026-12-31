@@ -275,3 +275,77 @@ construction, use fixed labels i mod C for C in {1, 128}. These labels
 provide no evidence about learned cluster quality. Exclude history
 construction and hashing. Apply the [paired timing rule](../scaling-study.md)
 to each case. Keep one CPU, two warmup pairs and ten measured pairs.
+
+### Cluster index measurements
+
+At `3c043c7`, the histogram uses one int32 per cluster, first as
+a last-user marker and then as a count. Checking the label table adds
+O(I) work for I items. When C > I, first map the occupied labels to
+consecutive ranks with a sorted unique operation and restore the
+original labels on output. This preserves ascending order without a
+C-sized allocation for sparse IDs. The remapping uses O(I) temporary
+space and O(I log I) time. Neither timing case needs remapping.
+
+On 100K split 1103, train the original two SGD profiles with user
+order, seed 1. Comparing `b714b32` and `3c043c7`, both models gave
+identical assignments, cluster arrays, eight parameter arrays,
+validation curves and final raw validation scores. The [unit checks](../../tests/unit/test_clustering.py)
+compare against independently counted sets including empty histories,
+multiple ratings of the same item and sparse label spaces.
+
+To reproduce the timing comparison, extract the previous builder
+with `git show b714b32:src/recsys_lab/data/histories.py` into
+`numpy_history.py` on a temporary import path. In a separate process
+per case, pinned to one CPU, run the following for the chosen name
+and C. Use the same build and numerical library limits for both arms.
+
+```python
+import numpy as np
+from numpy_history import build_user_cluster_count_index as old
+from recsys_lab.data.histories import build_user_cluster_count_index as new, build_user_history_index
+from scripts.benchmark_blocks import paired, training_split
+from scripts.classic_study import fingerprint
+
+train = training_split(name)[0].train
+h = build_user_history_index(train)
+labels = np.arange(train.n_items, dtype=np.int32) % C
+kernels = {"numpy": lambda: old(h, labels, n_clusters=C),
+           "native": lambda: new(h, labels, n_clusters=C)}
+result = paired(kernels, tuple, lambda _, g: [fingerprint(a) for a in (g.indptr, g.cluster_ids, g.counts)])
+assert result["hashes"]["numpy"] == result["hashes"]["native"]
+```
+
+[All pairs](../cluster-index-timings.csv) include two warmups per case.
+Times below are medians in ms on U300 CPU 1. The last column is
+process peak RSS including both builders and data preparation.
+
+| Release | C | NumPy wall / CPU | Native wall / CPU | Paired ratio and 95% interval | Load | Peak MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| 1M | 1 | 81.56 / 79.28 | 5.03 / 4.89 | 0.0597 [0.0578, 0.0664] | 21.67 | 269.86 |
+| 1M | 128 | 91.07 / 89.05 | 9.49 / 9.49 | 0.1042 [0.0996, 0.1056] | 21.67–21.69 | 270.80 |
+| 32M | 1 | 2826.38 / 2619.74 | 157.66 / 151.83 | 0.0548 [0.0535, 0.0621] | 21.76–24.65 | 1089.44 |
+| 32M | 128 | 3766.93 / 3309.82 | 445.13 / 407.74 | 0.1237 [0.1170, 0.1693] | 23.64–25.04 | 1145.00 |
+
+All 48 pairs completed with byte-identical arrays. Every case met
+the timing rule. On 32M with 128 clusters the median paired reduction
+was 87.6%. This cost occurs once per index construction. It cannot
+be multiplied by the number of epochs.
+
+## Longest observed user block
+
+Use the 32M primary training split and the user with the largest
+training count (smallest mapped ID on ties). Keep that user's complete
+26,925-rating block in the relative order of the seed-1 epoch-zero
+shuffle. Initialize on the block alone, retaining the release ID spaces.
+Evaluate only this user's validation rows. The comparison isolates
+accumulation error within a long run, with no preceding users or test
+predictions. It cannot establish full-epoch stability or rank methods.
+
+Use the reference rank-96 float32 step sizes and penalties, seed 1,
+alpha 0 or 0.08. In the CB fixture assign cyclic user and item labels
+modulo 64 and 128 respectively. No induction enters this numerical
+stress test. Compare the direct and deferred kernels on identical
+initial states and order. Require finite parameters, maximum raw
+validation score error below 0.001 and absolute clipped validation
+RMSE change below 0.00001 as on 100K. Record all parameter maxima
+and the order hash. A failure remains a failed check.
