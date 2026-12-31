@@ -164,6 +164,41 @@ nb::object contexts(nb::handle model, Array<const T, 2> p) {
     return output;
 }
 
+// Reproduce the contiguous double reduction without materializing either gather.
+double segment_dot(const double* x, const double* y, size_t k) {
+    double lanes[8];
+    for (size_t j = 0; j < 8; ++j) lanes[j] = x[j] * y[j];
+    for (size_t d = 8; d < k; d += 8)
+        for (size_t j = 0; j < 8; ++j) lanes[j] += x[d + j] * y[d + j];
+    return ((lanes[0] + lanes[1]) + (lanes[2] + lanes[3])) +
+           ((lanes[4] + lanes[5]) + (lanes[6] + lanes[7]));
+}
+
+template <class T>
+nb::object score_pairs(Array<const Id> users, Array<const Id> items, double mean,
+                       Array<const T> bu, Array<const T> bi,
+                       Array<const double, 2> z, Array<const double, 2> v) {
+    const auto k = z.shape(1);
+    require(k > 0 && k <= 256 && k % 8 == 0 && v.shape(1) == k, "unsupported pair dimensions");
+    require(users.size() == items.size() && z.shape(0) == bu.size() && v.shape(0) == bi.size(),
+            "inconsistent pair tables");
+    auto result = nb::module_::import_("numpy").attr("empty")(users.size(), "float64");
+    auto scores = nb::cast<Array<double>>(result, false);
+    const auto split = k <= 128 ? k : k / 16 * 8;
+    {
+        nb::gil_scoped_release release;
+        for (size_t r = 0; r < users.size(); ++r) {
+            const size_t u = users(r), i = items(r);
+            require(u < bu.size() && i < bi.size(), "pair index outside table");
+            const double *x = &z(u, 0), *y = &v(i, 0);
+            double dot = segment_dot(x, y, split);
+            if (split < k) dot += segment_dot(x + split, y + split, k - split);
+            scores(r) = mean + bu(u) + bi(i) + dot;
+        }
+    }
+    return result;
+}
+
 // One rating at a time. Both mixed vectors are snapshots of the pre-update state.
 template <class T, bool blocked = false>
 void epoch(nb::handle model, Array<const Offset> order, Array<const Id> users,
@@ -285,6 +320,13 @@ void epoch(nb::handle model, Array<const Offset> order, Array<const Id> users,
 } // namespace
 
 NB_MODULE(_native, m) {
+    auto bind_scores = [&](auto fn) {
+        m.def("score_pairs", fn, nb::arg("users").noconvert(), nb::arg("items").noconvert(),
+              nb::arg("mean"), nb::arg("user_bias").noconvert(), nb::arg("item_bias").noconvert(),
+              nb::arg("contexts").noconvert(), nb::arg("factors").noconvert());
+    };
+    bind_scores(&score_pairs<float>);
+    bind_scores(&score_pairs<double>);
     m.def("contexts", &contexts<float>, nb::arg("model"), nb::arg("user_factors").noconvert());
     m.def("contexts", &contexts<double>, nb::arg("model"), nb::arg("user_factors").noconvert());
     m.def("group_order", &group_order, nb::arg("order").noconvert(), nb::arg("users").noconvert(),

@@ -1,4 +1,4 @@
-"""Measure a fixed-order epoch, stable grouping or context construction in isolation."""
+"""Measure a fixed-order epoch, stable grouping, context construction or pair scoring."""
 
 import argparse
 import hashlib
@@ -17,7 +17,7 @@ from recsys_lab import _native
 from recsys_lab.data.processed import load_ratings_data_from_manifest
 from recsys_lab.data.splitters import random_split_with_train_coverage
 from recsys_lab.models.cb_svdpp import CBSVDppConfig, CBSVDppRecommender
-from recsys_lab.models.inference import build_user_context_cache
+from recsys_lab.models.inference import build_user_context_cache, score_pairs
 from scripts.check_blocks import fixed_order
 from scripts.classic_study import fingerprint
 
@@ -94,7 +94,7 @@ def grouping(dataset):
     return dict(dataset=dataset, split_seed=seed, rows=len(order), order=fingerprint(order), **result)
 
 
-def contexts(dataset):
+def validation_kernel(dataset, *, scoring):
     split, seed = training_split(dataset)
     train = split.train
     model = CBSVDppRecommender(
@@ -104,6 +104,23 @@ def contexts(dataset):
         n_user_clusters=64,
         n_item_clusters=128,
     ).fit(train)
+
+    if scoring:
+        valid = split.validation
+        args = (
+            np.ascontiguousarray(valid.user_ids, dtype=np.int32),
+            np.ascontiguousarray(valid.item_ids, dtype=np.int32),
+            model.global_mean,
+            model.user_bias,
+            model.item_bias,
+            model._ensure_user_context_cache(),
+            model._ensure_mixed_item_factors_cache(),
+        )
+        kernels = {"numpy": score_pairs, "native": _native.score_pairs}
+        result = paired(kernels, lambda: args, lambda _, scores: fingerprint(scores))
+        if result["hashes"]["numpy"] != result["hashes"]["native"]:
+            raise ValueError("prediction mismatch")
+        return dict(dataset=dataset, split_seed=seed, rows=len(valid), **result)
 
     def reference():
         return build_user_context_cache(
@@ -126,13 +143,14 @@ def main():
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
-    for flag in ("--grouping", "--contexts"):
+    for flag in ("--grouping", "--contexts", "--scoring"):
         modes.add_argument(flag, choices=["ml1m", "ml20m", "ml32m"])
     options = parser.parse_args()
     if options.grouping:
         results = [("grouping", grouping(options.grouping))]
-    elif options.contexts:
-        results = [("contexts", contexts(options.contexts))]
+    elif options.contexts or options.scoring:
+        mode = "scoring" if options.scoring else "contexts"
+        results = [(mode, validation_kernel(options.scoring or options.contexts, scoring=bool(options.scoring)))]
     else:
         results = ((method, measure(model, args)) for method, model, args, _ in fixed_order())
     for method, result in results:

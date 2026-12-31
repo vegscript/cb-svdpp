@@ -68,3 +68,35 @@ def test_invalid_context_history():
     model.user_histories.item_indices[0] = -1
     with pytest.raises(ValueError, match="index outside"):
         _native.contexts(model, model.user_factors)
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_pair_scores_preserve_numpy_reductions(dtype):
+    from recsys_lab.models.inference import score_pairs
+
+    rng = np.random.default_rng(128)
+    u = rng.integers(0, 29, 1031, dtype=np.int32)
+    i = rng.integers(0, 17, 1031, dtype=np.int32)
+    bu, bi = rng.normal(size=29).astype(dtype), rng.normal(size=17).astype(dtype)
+    for k in range(8, 257, 8):
+        z, v = rng.normal(size=(29, k)), rng.normal(size=(17, k))
+        z[0, :4] = (1e20, 1, -1e20, 1)
+        v[0] = 1
+        u[0] = i[0] = 0
+        args = (3.125, bu, bi, z, v)
+        assert _native.score_pairs(u, i, *args).tobytes() == score_pairs(u, i, *args).tobytes()
+        assert _native.score_pairs(u[:0], i[:0], *args).shape == (0,)
+
+
+def test_native_pair_bounds_and_shapes():
+    ids = np.array([0], np.int32)
+    bias = np.zeros(1)
+    table = np.zeros((1, 8))
+    for u, i in ((ids - 1, ids), (ids, ids + 1), (ids, ids[:0])):
+        with pytest.raises(ValueError, match="pair"):
+            _native.score_pairs(u, i, 0.0, bias, bias, table, table)
+    for wrong in (table[:0], np.zeros((1, 16)), np.zeros((1, 7)), np.zeros((1, 0)), np.zeros((1, 264))):
+        with pytest.raises(ValueError, match="pair"):
+            _native.score_pairs(ids, ids, 0.0, bias, bias, table, wrong)
+    with pytest.raises(TypeError):
+        _native.score_pairs(ids.astype(np.int64), ids, 0.0, bias, bias, table, table)
