@@ -37,8 +37,11 @@ def loss_and_gradient(model, u, i, rating):
     return loss, gradient
 
 
-def reference_epoch(model, order, users, items, ratings):
+def reference_epoch(model, order, users, items, ratings, epoch_index=0):
+    rate = model.config.learning_rate
+    for _ in range(epoch_index):
+        rate *= model.config.rate_decay
     for r in order:
         _, gradient = loss_and_gradient(model, users[r], items[r], ratings[r])
         for (name, row), derivative in gradient.items():
-            getattr(model, name)[row] -= model.config.learning_rate * derivative
+            getattr(model, name)[row] -= rate * derivative

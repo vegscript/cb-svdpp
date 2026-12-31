@@ -174,3 +174,42 @@ def test_native_priority_sort_reproduces_fit(alpha, monkeypatch):
         np.testing.assert_array_equal(getattr(model, name), getattr(reference, name))
     np.testing.assert_array_equal(model.predict_dataset(data, clip=False), reference.predict_dataset(data, clip=False))
     assert model.validation_rmse == reference.validation_rmse
+
+
+@pytest.mark.parametrize("order", ["rating", "user"])
+def test_decaying_step_matches_per_observation_gradients_and_resume(order, monkeypatch, tmp_path):
+    from dataclasses import replace
+
+    from recsys_lab.models import cb_svdpp
+
+    model, data = fixture_model(0.08, "float64", 7, 0.03)
+    model.config = replace(model.config, epochs=5, sgd_order=order, rate_decay=0.85)
+    expected = deepcopy(model)
+    with monkeypatch.context() as patch:
+        patch.setattr(cb_svdpp, "_epoch" if order == "rating" else "_block_epoch", reference_epoch)
+        expected.fit(data, validation=data)
+    model.fit(data, validation=data)
+    for name in model._shapes():
+        np.testing.assert_allclose(getattr(model, name), getattr(expected, name), atol=2e-12, rtol=2e-12)
+    np.testing.assert_allclose(model.validation_rmse, expected.validation_rmse, atol=2e-12, rtol=2e-12)
+    full = deepcopy(model)
+    checkpoint = tmp_path / "restart.npz"
+
+    def stop_after_two(step, error):
+        if step == 3:
+            raise RuntimeError("interrupt")
+
+    with pytest.raises(RuntimeError, match="interrupt"):
+        model.fit(data, validation=data, on_validation=stop_after_two, checkpoint=checkpoint)
+    model.config = replace(model.config, rate_decay=1.0)
+    with pytest.raises(ValueError, match="different training"):
+        model.fit(data, validation=data, checkpoint=checkpoint)
+    model.config = full.config
+    model.fit(data, validation=data, checkpoint=checkpoint)
+    assert model.validation_rmse == full.validation_rmse
+    for name in model._shapes():
+        np.testing.assert_array_equal(getattr(model, name), getattr(full, name))
+    for bad in (0, -0.5, 1.1, np.inf, np.nan):
+        model.config = replace(full.config, rate_decay=bad)
+        with pytest.raises(ValueError, match="rate_decay"):
+            model.fit(data)

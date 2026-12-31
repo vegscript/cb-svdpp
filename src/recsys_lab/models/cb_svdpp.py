@@ -54,6 +54,7 @@ class CBSVDppConfig:
     dtype: str = "float32"
     implicit_policy: str = "ratings_as_implicit"
     sgd_order: str = "rating"
+    rate_decay: float = 1.0
 
 
 class CBSVDppRecommender:
@@ -104,6 +105,8 @@ class CBSVDppRecommender:
                     raise ValueError(f"{name} must be finite and nonnegative")
         if self.config.epochs < 0 or self.config.latent_dim <= 0 or self.config.learning_rate <= 0:
             raise ValueError("epochs must be nonnegative, latent_dim and learning_rate must be positive")
+        if not 0 < self.config.rate_decay <= 1:
+            raise ValueError("rate_decay must be in (0, 1]")
         if self.config.sgd_order not in ("rating", "user"):
             raise ValueError("sgd_order must be 'rating' or 'user'")
         if self.config.implicit_policy != "ratings_as_implicit":
@@ -223,10 +226,10 @@ class CBSVDppRecommender:
                 rng_order = np.random.default_rng([self.config.seed, 3, epoch])
                 priority = rng_order.permutation(data.n_users)
                 grouped = _group_order(order, user_ids, priority)
-                _block_epoch(self, grouped, user_ids, item_ids, ratings)
+                _block_epoch(self, grouped, user_ids, item_ids, ratings, epoch)
                 del grouped
             else:
-                _epoch(self, order, user_ids, item_ids, ratings)
+                _epoch(self, order, user_ids, item_ids, ratings, epoch)
             self.epoch_durations_seconds.append(perf_counter() - epoch_started)
             if validation is not None:
                 self._user_context_cache = None

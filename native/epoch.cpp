@@ -167,7 +167,7 @@ nb::object contexts(nb::handle model, Array<const T, 2> p) {
 // One rating at a time. Both mixed vectors are snapshots of the pre-update state.
 template <class T, bool blocked = false>
 void epoch(nb::handle model, Array<const Offset> order, Array<const Id> users,
-           Array<const Id> items, Array<const T> ratings) {
+           Array<const Id> items, Array<const T> ratings, size_t epoch_index) {
     auto p = field<T, 2>(model, "user_factors");
     auto [h, j, norm, g, c, count, uc, pc, y, yc] = user_fields(model, p);
     auto ic = field<const Id>(model, "item_clusters");
@@ -183,7 +183,9 @@ void epoch(nb::handle model, Array<const Offset> order, Array<const Id> users,
     auto config = model.attr("config");
     auto get = [&](const char* key) { return nb::cast<double>(config.attr(key)); };
     const double mean = nb::cast<double>(model.attr("global_mean"));
-    const double a = get("alpha"), b = 1 - a, lr = get("learning_rate");
+    const double a = get("alpha"), b = 1 - a;
+    const double lr = get("learning_rate") * std::pow(get("rate_decay"), epoch_index);
+    require(lr > 0 && std::isfinite(lr), "invalid epoch learning rate");
     const double lb = get("lambda_b"), lp = get("lambda_p"), lq = get("lambda_q"), ly = get("lambda_y");
     const double lpc = get("lambda_pC"), lqc = get("lambda_qC"), lyc = get("lambda_yC");
 
@@ -289,7 +291,8 @@ NB_MODULE(_native, m) {
           nb::arg("priority").noconvert());
     auto bind = [&](const char* name, auto fn) {
         m.def(name, fn, nb::arg("model"), nb::arg("order").noconvert(),
-              nb::arg("users").noconvert(), nb::arg("items").noconvert(), nb::arg("ratings").noconvert());
+              nb::arg("users").noconvert(), nb::arg("items").noconvert(), nb::arg("ratings").noconvert(),
+              nb::arg("epoch_index") = 0);
     };
     bind("epoch", &epoch<float>);
     bind("epoch", &epoch<double>);

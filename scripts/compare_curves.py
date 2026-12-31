@@ -2,7 +2,6 @@
 
 import argparse
 import json
-from dataclasses import asdict
 from math import isfinite
 from pathlib import Path
 
@@ -52,7 +51,7 @@ def check_curve(run):
 def compare(runs, control):
     base = runs[control]
     profiles = json.loads(Path("configs/experiments/classic-confirmation.json").read_text())
-    if base["method"] != "svd" or base["seed"] != 1 or base["trial"] != asdict(Trial(**profiles["svd"])):
+    if base["method"] != "svd" or base["seed"] != 1 or Trial(**base["trial"]) != Trial(**profiles["svd"]):
         raise ValueError("expected the frozen seed-1 SVD++ control")
     keys = ("dataset", "split_seed", "train_hash", "validation_hash", "input_hashes", "revision", "extension", "cpu")
     for run in runs.values():

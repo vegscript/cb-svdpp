@@ -40,6 +40,7 @@ class Trial:
     restarts: int = 10
     legacy: bool = False
     sgd_order: str = "rating"
+    rate_decay: float = 1.0
 
     def model(self, train, seed):
         cfg = CBSVDppConfig(
@@ -51,6 +52,7 @@ class Trial:
             legacy_rng=self.legacy,
             sgd_order=self.sgd_order,
             learning_rate=self.rate,
+            rate_decay=self.rate_decay,
             lambda_b=self.bias,
             lambda_p=self.reg,
             lambda_q=self.reg,
