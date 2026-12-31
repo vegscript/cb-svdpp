@@ -207,11 +207,16 @@ calls must return identical predictions. Peak process RSS includes
 imports. Hashing and diagnostic work counts follow the timing interval.
 This pilot does not measure model reload or tune any profile.
 
-A user with r training rows, h distinct items and g represented clusters
-causes r·h item and r·g group visits per history loop per epoch, even
-with repeated ratings. Summing these products counts one accumulation
-loop or one update loop. The current zero-alpha control still traverses
-its dummy group. For Bayesian MF the two active columns u and U+i yield
+For a user with r training rows, h distinct items and g represented
+clusters, one history traversal per rating visits r·h items and r·g
+groups per epoch. With one contiguous block per user, it visits h
+items and g groups instead. This counts either the accumulation or the
+write pass alone. Every rating still triggers an optimizer step. Empty
+histories contribute zero. Both the reference driver and validation
+curves report these counts after timing. The zero-alpha control still
+traverses its dummy group.
+
+For Bayesian MF the two active columns u and U+i yield
 only one interaction, the dot product of their factors. Each retained
 draw stores one intercept, U+I biases and (U+I)·rank factor values.
 The reported count excludes sampler workspace and metadata.

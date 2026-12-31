@@ -210,3 +210,68 @@ both implementations and data preparation. The laptop was under heavy
 shared load (one-minute averages 17.56–29.68). The smaller relative gain
 on 20M warrants profiling memory access on the workstation. These runs
 measure the ordering step only and make no full-fit or parallelism claim.
+
+## Work on the registered primary splits
+
+Both SVD++ and CB-SVD++ traverse the same individual item histories.
+For each [registered split](../scaling-study.md#release-and-row-identities)
+use `training_split` from `scripts.benchmark_blocks` and construct
+`h = build_user_history_index(train).counts`. Let
+`r = np.bincount(train.user_ids, minlength=train.n_users)`.
+One direct pass visits `r @ h` rows, independently checked by summing
+`h[train.user_ids]` in chunks. A grouped pass visits `h.sum()` rows.
+Use 64-bit totals. All five training selections had h = r elementwise.
+The last two columns give the shares attributable to the ceiling of
+1% of users with the largest training counts.
+
+| Release | Direct visits | Grouped visits | Ratio | Longest block | Ratings share | Direct visits share |
+|---|---:|---:|---:|---:|---:|---:|
+| 100K | 12,933,086 | 80,020 | 161.62 | 580 | 5.52% | 15.49% |
+| 1M | 249,211,107 | 800,193 | 311.44 | 1,821 | 6.97% | 21.47% |
+| 10M | 3,016,763,587 | 8,000,069 | 377.09 | 5,863 | 10.60% | 39.34% |
+| 20M | 6,551,421,214 | 16,001,072 | 409.44 | 7,439 | 11.37% | 42.63% |
+| 32M | 13,520,284,171 | 25,604,411 | 528.05 | 26,925 | 12.57% | 50.59% |
+
+On 32M the top 1% account for over half the direct visits. With a
+single block per user their share falls to their share of ratings.
+The same reasoning bounds cluster visits using g ≤ min(h, C).
+For 128 clusters the corresponding 32M upper bounds are 2,833,617,108
+and 14,056,424. Actual g depends on training-only induction. On 100K
+the seed-1 reference CB assignments gave 4,909,680 and 39,415 visits,
+respectively. The dummy SVD++ group gave 80,020 and 943.
+
+Counts refer to one accumulation or write traversal in an epoch.
+The unchanged rating steps, grouping, aggregate updates and cache
+effects preclude equating a visit ratio with elapsed speedup. The
+longest 32M block warrants a direct numerical stability check.
+
+## Building the cluster history
+
+Before an epoch, each user needs one sorted list of represented item
+clusters and their multiplicities. Only distinct training items enter
+this list. For a history of length h each item contributes to exactly
+one bin, so the positive bin counts sum to h. The number of positive
+bins is g. Repeated ratings cannot increase either number after
+deduplication of the history.
+
+The existing builder allocates arrays separately for every user and
+concatenates them at the end. Test a two-pass histogram. Mark each
+cluster with the last user seen. The first occurrence for a new user
+increments that user's output length once. Prefix sums then partition
+the output into disjoint segments of length g. In a second pass count
+each user's cluster labels, emit positive counts in increasing label
+order and clear the bins for the next user. This takes O(H + UC)
+work for U users, C clusters and H total history entries, plus O(C)
+temporary space beyond the output. This targets small dense cluster
+tables such as C = 1 and C = 128 in the two reference profiles.
+
+Before changing the training path, require identical offsets, labels
+and multiplicities against independent counts. Include empty users,
+repeated ratings, irregular group sizes and invalid IDs. Compare all
+parameters and validation predictions on the same learned assignments
+after the change. Measure the previous NumPy implementation and the
+candidate on the same prepared histories on 1M and 32M. To isolate
+construction, use fixed labels i mod C for C in {1, 128}. These labels
+provide no evidence about learned cluster quality. Exclude history
+construction and hashing. Apply the [paired timing rule](../scaling-study.md)
+to each case. Keep one CPU, two warmup pairs and ten measured pairs.

@@ -7,17 +7,18 @@ from tests.unit.test_cb_math import toy
 
 
 @pytest.mark.parametrize("alpha", [0.0, 0.08])
-def test_profile_counts_visits_per_rating_and_replays_validation(alpha):
+@pytest.mark.parametrize("order, passes", [("rating", 4), ("user", 1)])
+def test_profile_counts_history_visits_and_replays_validation(alpha, order, passes):
     _, source = toy(repeats=5)
     train = source.subset(np.array([0, 1, 0, 3]), name="train")
     validation = source.subset(np.array([2, 4]), name="validation")
-    trial = Trial(rank=4, epochs=2, users=1, items=1, induction_epochs=2, restarts=1, alpha=alpha)
+    trial = Trial(rank=4, epochs=2, users=1, items=1, induction_epochs=2, restarts=1, alpha=alpha, sgd_order=order)
     result = profile(train, validation, trial, seed=3)
     direct = trial.model(train, 3).fit(train).predict_dataset(validation)
     assert result["prediction_hash"] == fingerprint(direct)
     assert result["validation_rmse"] == pytest.approx(np.mean((direct - validation.ratings) ** 2) ** 0.5)
-    assert result["item_visits_per_pass"] == 4 * 3
-    assert result["group_visits_per_pass"] == 4
+    assert result["item_visits_per_pass"] == passes * 3
+    assert result["group_visits_per_pass"] == passes
     assert len(result["epoch_s"]) == 2
     assert result["fit_s"] == pytest.approx(result["training_s"] + result["setup_s"])
     assert result["through_validation_s"] >= result["fit_s"] + result["cold_s"]
@@ -74,6 +75,8 @@ def test_trajectory_reproduces_untimed_fit_and_charges_validation(kind):
     if kind == "bayes":
         assert all(np.isfinite([row["draw_mean"], row["draw_rmse"]]).all() for row in curve)
     else:
+        assert report["item_visits_per_pass"] == (16 if kind == "rating" else 4)
+        assert report["group_visits_per_pass"] == (4 if kind == "rating" else 1)
         model = trial.model(train, 3)
         with pytest.raises(ValueError, match="requires validation"):
             model.fit(train, on_validation=lambda *args: None)

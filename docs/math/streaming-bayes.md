@@ -527,3 +527,16 @@ unchanged. For m target rows, the two ID arrays occupy 8m bytes in
 place of 28m+4 for the target CSR. Packing the factors can temporarily
 add 8(U+I) × rank bytes per draw. The earlier 32M peak predates this
 change. Measure it again before relying on the new path at scale.
+
+Repeating the 32M one-sweep check at `b714b32` matched the sampler,
+trial, CPU, extension, input and ordered training and validation hashes
+at `4b7d98a`. Both clipped and raw validation RMSE were identical.
+The draw mean differed by 8.89e−16 or less. The prediction hashes
+differed. Aggregate agreement alone cannot bound individual errors.
+
+The new run took 196.96 CPU seconds and 219.27 wall seconds from the
+resident split through validation. Process peak RSS increased from
+4,888.94 to 5,051.50 MiB (5.30 GB). The service peaked at 4.8 GiB
+without swap under the same 6 GB ceiling. This establishes capacity
+for one sweep at rank 32. The two isolated runs under varying shared
+load cannot establish an end-to-end speedup or a systematic RSS change.

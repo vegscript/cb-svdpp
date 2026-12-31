@@ -31,6 +31,17 @@ def split_identity(train, validation):
     )
 
 
+def history_visits(model, train):
+    """Count one history traversal per rating or per contiguous user block."""
+    offsets = (model.user_histories.indptr, model.user_cluster_histories.indptr)
+    if model.config.sgd_order == "user":
+        items, groups = (int(ptr[-1]) for ptr in offsets)
+    else:
+        ratings = np.bincount(train.user_ids, minlength=train.n_users)
+        items, groups = (int(ratings @ np.diff(ptr)) for ptr in offsets)
+    return dict(item_visits_per_pass=items, group_visits_per_pass=groups)
+
+
 def profile(train, validation, trial, seed):
     bayes = isinstance(trial, BayesianTrial)
     if bayes:
@@ -76,13 +87,7 @@ def profile(train, validation, trial, seed):
             posterior_values=trial.retained * (1 + (train.n_users + train.n_items) * (1 + trial.rank)),
         )
     else:
-        # Repeated ratings trigger separate steps but histories hold distinct items.
-        ratings = np.bincount(train.user_ids, minlength=train.n_users)
-        work = dict(
-            epoch_s=model.epoch_durations_seconds,
-            item_visits_per_pass=int(ratings @ np.diff(model.user_histories.indptr)),
-            group_visits_per_pass=int(ratings @ np.diff(model.user_cluster_histories.indptr)),
-        )
+        work = dict(epoch_s=model.epoch_durations_seconds, **history_visits(model, train))
     return dict(
         trial=asdict(trial),
         seed=seed,
@@ -147,6 +152,7 @@ def trajectory(train, valid, trial, seed):
         prediction_hash=fingerprint(prediction),
         **split_identity(train, valid),
         **finished,
+        **({} if bayes else history_visits(model, train)),
     )
 
 
