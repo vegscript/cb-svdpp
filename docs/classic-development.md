@@ -72,3 +72,38 @@ that weak baseline settings can distort empirical rankings.
 The dataset source is [GroupLens](https://grouplens.org/datasets/movielens/).
 See F. M. Harper and J. A. Konstan, *The MovieLens Datasets: History and
 Context*, ACM TiiS 5(4), 2015, [doi:10.1145/2827872](https://doi.org/10.1145/2827872).
+
+### Transfer results
+
+The following runs used revision `f9357c2`. Values are validation RMSE
+with the selected epoch in parentheses. Delta is CB minus SVD++ after
+choosing the epoch separately within each profile.
+
+| ID | Rank | CB-SVD++ | SVD++ | Delta |
+| ---: | ---: | ---: | ---: | ---: |
+| 6 | 64 | 0.839325 (14) | 0.842002 (10) | -0.002677 |
+| 5 | 32 | 0.853051 (19) | 0.846449 (14) | +0.006602 |
+| 4 | 48 | 0.843899 (14) | 0.848413 (9) | -0.004514 |
+
+The direction depends on the profile. Rank, step size, penalties and
+cluster construction all vary between rows. These three observations
+cannot establish that increasing rank caused the improvement.
+
+### Refinement budget
+
+Both methods favored the largest tested rank. With 20 epochs per profile
+taking approximately 8 to 16 minutes of completed training on the U300,
+allocate 36 additional epochs per method before freezing the study.
+Keep the split, seed and ID 6 induction settings. Evaluate these two
+settings for 18 epochs each, with alpha zero for SVD++.
+
+1. Change only the target rank from 64 to 96.
+2. At rank 96, use initialization SD 0.018, learning rate 0.012, individual
+   factor penalty 0.04, bias penalty 0.015, implicit penalty 0.0005,
+   group penalty 0.001 and alpha 0.08.
+
+The second trial jointly tests smaller initial values, slower learning
+and weaker implicit regularization. It cannot isolate any one change.
+The best validation score across the five 1M profiles determines the
+frozen configuration for each method. Record any remaining boundary
+optimum explicitly. No test score participates in this decision.
