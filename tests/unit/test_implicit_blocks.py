@@ -124,3 +124,53 @@ def test_grouped_order_preserves_shared_rating_shuffle_and_replays(tmp_path, mon
     model.config = replace(model.config, sgd_order="unknown")
     with pytest.raises(ValueError, match="sgd_order"):
         model.fit(train)
+
+
+def test_native_priority_sort_matches_stable_argsort():
+    rng = np.random.default_rng(42)
+    for users, size in [(1, 0), (1, 51), (10, 4), (37, 1357), (15000, 64000)]:
+        ids = rng.integers(0, users, size=size, dtype=np.int32)
+        order = rng.integers(0, max(1, size), size=size, dtype=np.int64)
+        priority = rng.permutation(users)
+        original = order.copy()
+        expected = order[np.argsort(priority[ids[order]], kind="stable")]
+        grouped = _native.group_order(order, ids, priority)
+        np.testing.assert_array_equal(grouped, expected)
+        np.testing.assert_array_equal(order, original)
+        assert not np.shares_memory(order, grouped)
+        assert grouped.dtype == np.int64 and grouped.flags.c_contiguous
+
+
+@pytest.mark.parametrize("bad", [-1, 2])
+def test_native_priority_sort_rejects_bad_indices(bad):
+    order = np.arange(2, dtype=np.int64)
+    users = np.arange(2, dtype=np.int32)
+    broken = np.array([0, bad], np.int64)
+    with pytest.raises(ValueError, match="priority"):
+        _native.group_order(order, users, broken)
+    with pytest.raises(ValueError, match="rating index"):
+        _native.group_order(broken, users, order)
+    with pytest.raises(ValueError, match="rating ID"):
+        _native.group_order(order, broken.astype(np.int32), order)
+
+
+@pytest.mark.parametrize("alpha", [0.0, 0.08])
+def test_native_priority_sort_reproduces_fit(alpha, monkeypatch):
+    from dataclasses import replace
+
+    from recsys_lab.models import cb_svdpp
+
+    model, data = fixture_model(alpha, "float32", 7, 0.03)
+    model.config = replace(model.config, epochs=5, sgd_order="user")
+    model.fit(data, validation=data)
+    reference = deepcopy(model)
+    monkeypatch.setattr(
+        cb_svdpp,
+        "_group_order",
+        lambda order, users, priority: order[np.argsort(priority[users[order]], kind="stable")],
+    )
+    model.fit(data, validation=data)
+    for name in model._shapes():
+        np.testing.assert_array_equal(getattr(model, name), getattr(reference, name))
+    np.testing.assert_array_equal(model.predict_dataset(data, clip=False), reference.predict_dataset(data, clip=False))
+    assert model.validation_rmse == reference.validation_rmse

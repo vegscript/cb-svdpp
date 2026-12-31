@@ -44,6 +44,34 @@ void check_history(const Array<const Offset>& ptr, const Array<const Id>& ids,
     check_ids(ids, items);
 }
 
+// Stable counting sort by a dense user priority. Keep input order untouched
+// for the next epoch's shuffle and for exact checkpoint replay.
+nb::object group_order(Array<const Offset> order, Array<const Id> users, Array<const Offset> priority) {
+    auto output = nb::module_::import_("numpy").attr("empty")(order.size(), "int64");
+    auto rows = nb::cast<Array<Offset>>(output, false);
+    std::vector<size_t> cursor(priority.size());
+    for (size_t u = 0; u < priority.size(); ++u)
+        require(size_t(priority(u)) < priority.size(), "invalid user priority");
+    for (size_t t = 0; t < order.size(); ++t) {
+        const size_t r = order(t);
+        require(r < users.size(), "rating index out of bounds");
+        const size_t u = users(r);
+        require(u < priority.size(), "rating ID out of bounds");
+        ++cursor[priority(u)];
+    }
+    size_t start = 0;
+    for (auto& slot : cursor) {
+        const auto count = slot;
+        slot = start;
+        start += count;
+    }
+    for (size_t t = 0; t < order.size(); ++t) {
+        const auto r = order(t);
+        rows(cursor[priority(users(r))]++) = r;
+    }
+    return output;
+}
+
 // Within one consecutive user run, every touched row follows the same
 // affine map, with a row-specific integer multiplier on its translation.
 // See docs/math/implicit-blocks.md.
@@ -215,6 +243,8 @@ void epoch(nb::handle model, Array<const Offset> order, Array<const Id> users,
 } // namespace
 
 NB_MODULE(_native, m) {
+    m.def("group_order", &group_order, nb::arg("order").noconvert(), nb::arg("users").noconvert(),
+          nb::arg("priority").noconvert());
     auto bind = [&](const char* name, auto fn) {
         m.def(name, fn, nb::arg("model"), nb::arg("order").noconvert(),
               nb::arg("users").noconvert(), nb::arg("items").noconvert(), nb::arg("ratings").noconvert());

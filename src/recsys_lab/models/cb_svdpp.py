@@ -11,6 +11,7 @@ import numpy as np
 
 from recsys_lab._native import block_epoch as _block_epoch
 from recsys_lab._native import epoch as _epoch
+from recsys_lab._native import group_order as _group_order
 from recsys_lab.data.histories import (
     UserClusterCountIndex,
     UserHistoryIndex,
@@ -220,7 +221,7 @@ class CBSVDppRecommender:
                 # Preserve the shared rating shuffle, including across checkpoint replay.
                 rng_order = np.random.default_rng([self.config.seed, 3, epoch])
                 priority = rng_order.permutation(data.n_users)
-                grouped = order[np.argsort(priority[user_ids[order]], kind="stable")]
+                grouped = _group_order(order, user_ids, priority)
                 _block_epoch(self, grouped, user_ids, item_ids, ratings)
                 del grouped
             else:
