@@ -57,7 +57,7 @@ the ZIP SHA-256, counts (rows, users, rated items), scale, array dtypes
 and SHA-256 digests in user, item, rating order. Each split records the
 length and digest of each ordered int64 row vector. These digests bind
 the split to the prepared arrays without storing user data in Git.
-Run `python -m scripts.study_inputs ml100k ml1m ml10m ml20m` on the
+Run `python -m scripts.study_inputs ml100k ml1m ml10m ml20m ml32m` on the
 data host to regenerate the entries. Compare them before accepting
 a new preparation. The profile driver verifies the resident arrays
 and partitions before model construction and reports `verify_s`
@@ -82,6 +82,15 @@ and compares every ordered index without computing any test errors.
 | 10M | 4153 | 8,000,066 | 1,000,005 | 999,983 | 23 |
 | 20M | 2909 | 16,001,072 | 2,000,026 | 1,999,165 | 862 |
 | 20M | 4153 | 16,001,077 | 2,000,026 | 1,999,160 | 867 |
+| 32M | 2909 | 25,604,411 | 3,200,020 | 3,195,773 | 4,248 |
+| 32M | 4153 | 25,604,421 | 3,200,020 | 3,195,763 | 4,258 |
+
+The 32M test sets share 319,555 row indices (10.00% of the primary test
+set, rounded). This measures overlap without scoring either set. Report
+4153 separately as a check on sensitivity to the partition.
+
+MovieLens data courtesy of GroupLens. See F. Maxwell Harper and Joseph A.
+Konstan (2015), [The MovieLens Datasets: History and Context](https://doi.org/10.1145/2827872).
 
 ### Additional release near 100M
 
@@ -256,6 +265,12 @@ arrays and the ordered training and validation hashes at split 1103.
 All agreed. On 20M the portable input occupied 240,004,373 bytes including
 headers and the formatted manifest. This checks transport locally. It
 does not measure peak training memory or remote bandwidth.
+
+For 32M the archive and all four CSV checksums matched. Local preparation
+on one laptop CPU took 54.06 s with 3,019,072 KiB peak RSS, excluding
+splitting. The 384,003,665-byte portable copy reproduced all three arrays
+and all six ordered index vectors for 2909 and 4153. Only 84,432 of the
+87,585 catalog items have ratings and enter the model.
 
 The [implicit block derivation and checks](math/implicit-blocks.md) isolate
 rounding at a matched order before any change in the optimizer.

@@ -186,5 +186,59 @@
         ]
       }
     }
+  },
+  "ml32m": {
+    "archive_sha256": "e4a68655d7386b8f95f2f2424b2ff975dfdd15ffd59e0d864a14dca43e99d6ee",
+    "arrays": {
+      "counts": [
+        32000204,
+        200948,
+        84432
+      ],
+      "scale": [
+        0.5,
+        5.0
+      ],
+      "dtypes": [
+        "<i4",
+        "<i4",
+        "<f4"
+      ],
+      "input_hashes": [
+        "5c8df0e7fb5903f49dab0056575e6751aafbb146756f0068f97dd8430aab772b",
+        "362a1a8aab7e9148a897673de8d08dc52fd5479ea38ec50763677dd1c3d56542",
+        "b9c5906b866a9ce1cd3dccf67941adaacd2929e5d8fc70756118974c5f4a585f"
+      ]
+    },
+    "splits": {
+      "2909": {
+        "train": [
+          25604411,
+          "ebc9bbc47dfadd822b01672327f91cb5bd17cc6d6b434b4eaba0c140963c49db"
+        ],
+        "validation": [
+          3200020,
+          "7a50f243aaadc8f2ec930963569ab057a627cec913bd9f424ae53b933cda3bc7"
+        ],
+        "test": [
+          3195773,
+          "bf073a718b0c448edaf3821c7858f40455cf5a27109b0af981185ad28f4ee48b"
+        ]
+      },
+      "4153": {
+        "train": [
+          25604421,
+          "58866684bb2ff6c5a25d91218bf0e039b3e4626bac0569c4e8309c1a121ac3c1"
+        ],
+        "validation": [
+          3200020,
+          "6feb20af014c89ff54ab40fad376722de5a1afe7ddd8414debde558de165cc2c"
+        ],
+        "test": [
+          3195763,
+          "a139ca86d98ae9170de09fc76dda9205f3c0b2453c4e7f6f5fa6d5777355b915"
+        ]
+      }
+    }
   }
 }
