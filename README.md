@@ -5,6 +5,10 @@ with a Python interface. One fixed weight mixes individual and cluster
 factors for users, items and implicit feedback. The [model specification](docs/math/models/cb_svdpp.md)
 spells out the choices left open by the paper.
 
+The native implementation [matches the previous MovieLens 1M result](docs/classic-development.md)
+at **0.853704 validation RMSE**. The [paired study](docs/classic-study.md)
+compares tuned models on a separate split.
+
 ## Build and verify
 
 Use Python 3.10 or later, a C++23 compiler and [uv](https://docs.astral.sh/uv/).

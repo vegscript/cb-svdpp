@@ -1,0 +1,10 @@
+[
+  {},
+  {"rank":32,"rate":0.0075,"alpha":0.1,"init":0.1,"users":40,"items":80,"induction_rank":32,"induction_epochs":12,"restarts":4},
+  {"rank":32,"rate":0.012,"alpha":0.25,"init":0.05,"reg":0.03,"bias":0.02,"implicit":0.012,"group":0.012,"users":80,"items":40,"induction_rank":32,"induction_epochs":16,"restarts":4},
+  {"rank":16,"rate":0.015,"alpha":0.05,"init":0.025,"reg":0.02,"bias":0.01,"implicit":0.008,"group":0.01,"users":32,"items":64,"induction_rank":16,"induction_epochs":24,"restarts":5},
+  {"rank":48,"rate":0.012,"alpha":0.15,"init":0.04,"reg":0.015,"bias":0.015,"implicit":0.003,"group":0.005,"users":80,"items":120,"induction_rank":32,"induction_epochs":24,"restarts":5},
+  {"rank":32,"rate":0.02,"alpha":0.3,"init":0.02,"reg":0.04,"bias":0.02,"implicit":0.006,"group":0.006,"users":120,"items":80,"induction_rank":24,"induction_epochs":24,"restarts":6},
+  {"rank":64,"rate":0.015,"alpha":0.12,"init":0.025,"reg":0.03,"bias":0.01,"implicit":0.001,"group":0.002,"users":64,"items":128,"induction_rank":64,"induction_epochs":30,"restarts":6},
+  {"rank":24,"rate":0.01,"alpha":0.4,"init":0.08,"reg":0.02,"bias":0.01,"implicit":0.015,"group":0.003,"users":128,"items":128,"induction_rank":32,"induction_epochs":30,"restarts":5}
+]
