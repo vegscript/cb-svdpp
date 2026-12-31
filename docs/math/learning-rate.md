@@ -56,3 +56,35 @@ the number of passes fixed. These identify whether the direction is
 sensitive to the stopping rule. Keep any boundary result unresolved.
 This is a local optimizer check with previously inspected validation
 data. Do not change the frozen 1M list or access any test scores.
+
+### Matched results
+
+At `b20e73d` on U300 CPU 1, all nine available validation prefixes
+matched the 14- or 18-epoch runs exactly. Use `scripts.profile_models`
+with `ml100k METHOD --curve --seed SEED` and e.g.
+`--overrides '{"sgd_order":"user","epochs":28,"rate_decay":0.96}'`.
+The last column sums process CPU seconds across all three full curves
+including validation, starting with the split resident.
+
+| Model | δ | Selected epoch | Seed 1 | Seed 3 | Seed 7 | Mean of 3 and 7 | CPU s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| SVD++ | 1 | 11 | 0.909961 | 0.910183 | 0.910450 | 0.910317 | 6.87 |
+| SVD++ | 0.96 | 17 | 0.908166 | 0.908779 | 0.908709 | 0.908744 | 7.08 |
+| CB | 1 | 15 | 0.907585 | 0.907728 | 0.907970 | 0.907849 | 13.27 |
+| CB | 0.96 | 20 | 0.907550 | 0.908127 | 0.908315 | 0.908221 | 13.37 |
+
+All four seed-1 minima are interior. The mean paired changes below
+subtract constant-rate RMSE from decayed-rate RMSE on seeds 3 and 7.
+
+| Model | Both at earlier epoch | Both at later epoch | Each at its own selected epoch |
+|---|---:|---:|---:|
+| SVD++ | +0.001613 | −0.006724 | −0.001573 |
+| CB | +0.002004 | −0.004319 | +0.000372 |
+
+The equal-epoch comparison reverses sign in both families. At each
+schedule's own stopping point both additional seeds favor decay for
+SVD++ and the constant rate for CB. For CB the small seed-1 gain
+reversed on both additional seeds. The earlier or later common cutoff
+alone would obscure this difference. This check supports tuning the
+schedules and stopping points separately. It supplies no large-release
+effect size or test-set conclusion.
