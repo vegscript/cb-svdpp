@@ -510,3 +510,38 @@ Only 1M passed the prespecified timing threshold, with a 23.8%
 paired median reduction in model construction time. On 100K the
 median ratio exceeded 0.90. Neither result estimates the improvement
 for the original 30-epoch induction with six restarts or for a full fit.
+
+## Cost of the 1M SGD screen
+
+Use the [frozen list](../../configs/experiments/scale-1m-screen.json),
+split 1103 and seed 1. This local cost study does not select models.
+Group trials by family, SGD order and rank. For CB also distinguish
+user and item cluster counts, induction rank, induction epochs and
+k-means restarts. These fields determine loop dimensions. Rates,
+decay, penalties, nonzero mixing weights and initialization can change
+fitted values. Treat their timing impact within a group as unknown.
+
+Take the first trial in each group and set only its epoch count to
+three. Use a fresh pinned process for each trajectory. Record process
+CPU for model construction (including CB induction), cumulative time
+through each validation score, CPU spent inside validation and total
+child CPU including startup. Keep the final prediction replay. Require
+the registered inputs, the expected history counts, identical label
+hashes for identical induction settings and exact final RMSE replay.
+Check the instrumentation against untimed fits on small inputs.
+
+Let F be the number of fits in a group and E its total planned epochs.
+For observed cumulative CPU times C₁, C₂, C₃ through validation and
+total child CPU P, approximate the group charge by
+
+    F (C₁ + P − C₃) + (E − F) (C₃ − C₁) / 2.
+
+This charges the first epoch, initialization and all fixed costs once
+per fit. Apply the same decomposition to the cumulative validation
+counter to isolate scoring. Subtract construction and scoring from
+C₁ to isolate training including initialization. Also evaluate both
+later increments separately as sensitivity checks. Recover P exactly
+when F=1 and E=3 using the average. Verify the total again by summing
+over individual profiles. This extrapolation cannot determine search
+feasibility on another host, measure model quality or demonstrate a
+speedup from changing SGD order. No test access.
