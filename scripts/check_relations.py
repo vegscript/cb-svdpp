@@ -1,9 +1,11 @@
 """Compare complete Gibbs trajectories for CSR and two identity relations."""
 
+import argparse
 import json
 import os
 import subprocess
 import sys
+from time import process_time_ns
 
 import numpy as np
 from threadpoolctl import threadpool_limits
@@ -33,6 +35,7 @@ def check(train, valid, trial):
     shapes = dict(intercept=(), biases=(csr.shape[1],), factors=(csr.shape[1], trial.rank), raw=(len(valid),))
     trace = {key: np.empty((steps, *shape)) for key, shape in shapes.items()}
     maxima, errors = {}, {}
+    intervals = {"csr": [], "blocks": []}
     total = np.zeros((2, len(valid)))
 
     def compare(key, x, y, limit=1e-10):
@@ -43,7 +46,8 @@ def check(train, valid, trial):
             maxima[key] = dict(error=delta, step=seen)
 
     def observe(index, draw, hyper, history):
-        nonlocal seen, raw
+        nonlocal seen, raw, start
+        intervals[name].append(process_time_ns() - start)
         if index != seen:
             raise ValueError("unexpected draw order")
         seen += 1
@@ -68,11 +72,13 @@ def check(train, valid, trial):
             compare("rmse", errors["csr"], errors["blocks"])
         if seen % 16 == 0:
             print(name, seen, file=sys.stderr, flush=True)
+        start = process_time_ns()
         return False, None
 
     for arm, name in enumerate(("csr", "blocks")):
         seen, raw = 0, None
         model = trial.model(1)
+        start = process_time_ns()
         model.fit(
             None if arm else csr,
             train.ratings,
@@ -85,12 +91,25 @@ def check(train, valid, trial):
         if seen != steps:
             raise ValueError("incomplete chain")
         compare(name + "_last", model.predict(target), raw, 1e-12)
-    return dict(maxima=maxima, final_rmse=errors, csr_5_to_8=fingerprint(trace["raw"][4:8]))
+    result = dict(rank=trial.rank, maxima=maxima, final_rmse=errors, fit_intervals_ns=intervals)
+    if steps >= 8:
+        result["csr_5_to_8"] = fingerprint(trace["raw"][4:8])
+    return result
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--screen-ranks", action="store_true", help="check three sweeps at each screening rank")
+    args = parser.parse_args()
     if len(os.sched_getaffinity(0)) != 1 or subprocess.check_output(["git", "status", "--porcelain"]):
         raise SystemExit("use one pinned CPU and a clean checkout")
     with threadpool_limits(limits=1):
         split, _ = training_split("ml1m")
-        print(json.dumps(check(split.train, split.validation, BayesianTrial()), allow_nan=False, indent=2))
+        trials = [BayesianTrial()]
+        if args.screen_ranks:
+            from scripts.profile_models import screening_trials
+
+            ranks = sorted({t.rank for t in screening_trials("bayes")})
+            trials = [BayesianTrial(rank=r, iterations=3, retained=2) for r in ranks]
+        for trial in trials:
+            print(json.dumps(check(split.train, split.validation, trial), allow_nan=False), flush=True)

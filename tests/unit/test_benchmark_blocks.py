@@ -121,6 +121,12 @@ def test_relation_chain_checks_each_draw_and_posterior_prefix(monkeypatch):
     valid = data.subset(np.array([6, 2]), name="validation")
     trial = BayesianTrial(iterations=8, retained=4)
     result = check_relations.check(train, valid, trial)
+    for times in result["fit_intervals_ns"].values():
+        assert len(times) == 8 and all(dt > 0 for dt in times)
+    assert len(result["csr_5_to_8"]) == 64
+    short = check_relations.check(train, valid, BayesianTrial(rank=256, iterations=3, retained=2))
+    assert "csr_5_to_8" not in short and short["rank"] == 256
+    assert len(short["fit_intervals_ns"]["blocks"]) == 3
     assert result["final_rmse"]["blocks"] == pytest.approx(result["final_rmse"]["csr"], abs=1e-12)
     assert 5 <= result["maxima"]["mean"]["step"] <= 8
     assert 5 <= result["maxima"]["rmse"]["step"] <= 8
