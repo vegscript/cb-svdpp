@@ -1,6 +1,7 @@
 """Replay a committed selection on one registered split and fresh training seed."""
 
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -17,7 +18,8 @@ from recsys_lab import _native
 from recsys_lab.data.processed import load_ratings_data_from_manifest
 from recsys_lab.data.splitters import random_split_with_train_coverage
 from scripts.classic_study import BayesianTrial, Trial, fingerprint
-from scripts.select_profiles import digest, from_index
+from scripts.screen import balances, planned_runs, search_inputs, verified_result
+from scripts.select_profiles import digest, select
 from scripts.stream_bayes import posterior_mean
 from scripts.study_inputs import REGISTRY, verify
 
@@ -25,14 +27,33 @@ SEEDS = (101, 127, 149, 173, 197)
 SPLITS = (2909, 4153)
 
 
+def audit_search(root, ledger):
+    """Build the candidate list in first-success order, charging every attempt."""
+    allowance, plan = search_inputs(root)
+    records = [json.loads(line) for line in ledger.splitlines()]
+    charged, completed = balances(records, int(allowance["per_family_cpu_s"] * 1_000_000))
+    groups = {}
+    for record, spec in planned_runs(records, allowance, plan):
+        run = verified_result(root, record)
+        if spec != {key: run[key] for key in ("method", "trial", "seed")}:
+            raise ValueError("result differs from planned fit")
+        if any(run[key] != value for key, value in allowance["context"].items()):
+            raise ValueError("search and reference contexts differ")
+        groups.setdefault((run["method"], digest(run["trial"])), []).append(run)
+    if sum(completed.values()) != len(plan):
+        raise ValueError("incomplete search plan")
+    selection = select(list(groups.values()), json.loads(REGISTRY.read_text()))
+    return dict(selection=selection, allowance=allowance, charged_us=charged, completed=completed)
+
+
 def proposal(root):
-    selection = from_index(root / "index.json")
-    ledger = (root / "ledger.jsonl").read_bytes()
-    if not ledger.strip() or (root / "pending.json").exists():
-        raise ValueError("missing or unreconciled search ledger")
-    return dict(
-        selection=selection, ledger_sha256=hashlib.sha256(ledger).hexdigest(), seeds=list(SEEDS), splits=list(SPLITS)
-    )
+    with (root / "ledger.jsonl").open("rb") as stream:
+        fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        ledger = stream.read()
+        if not ledger.strip() or (root / "pending.json").exists():
+            raise ValueError("missing or unreconciled search ledger")
+        search = audit_search(root, ledger)
+    return dict(**search, ledger_sha256=hashlib.sha256(ledger).hexdigest(), seeds=list(SEEDS), splits=list(SPLITS))
 
 
 def committed_selection(dataset, root):

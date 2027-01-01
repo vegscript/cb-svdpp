@@ -102,7 +102,7 @@ def test_git_freeze_blocks_drift_before_loading_and_replays_both_splits(tmp_path
         release_sha256=confirm.digest(release),
         profiles=[dict(method="svd", trial=asdict(trial))],
     )
-    monkeypatch.setattr(confirm, "from_index", lambda _: selection)
+    monkeypatch.setattr(confirm, "audit_search", lambda *_: dict(selection=selection))
     monkeypatch.setattr(confirm, "version", lambda _: "0.4.0")
     monkeypatch.setattr(confirm.os, "sched_getaffinity", lambda _: {2})
     reads = []
@@ -214,3 +214,76 @@ def test_one_win_or_exact_margin_is_unresolved():
     assert winner(pairs) is None
     pairs["svd", "cb"]["interval"][0] = 0.001001
     assert winner(pairs) == "cb"
+
+
+def test_search_replays_every_attempt_and_binds_the_original_plan(tmp_path, monkeypatch):
+    from scripts import screen, study_inputs
+    from scripts.select_profiles import search_allowance
+    from tests.unit.test_select_profiles import panel, references
+
+    refs, registry = references()
+    root = tmp_path
+    registry_path = root / "registry.json"
+    registry_path.write_text(json.dumps(registry))
+    for module in (study_inputs, confirm):
+        monkeypatch.setattr(module, "REGISTRY", registry_path)
+    (root / "references").mkdir()
+    for ref in refs:
+        (root / "references" / (ref["method"] + ".json")).write_text(json.dumps(ref))
+    allowance = search_allowance(refs, registry)
+    (root / "allowance.json").write_text(json.dumps(allowance))
+    groups, _ = panel()
+    curves = [dict(run, dataset="ml32m") for group in groups for run in group]
+    plan = [{k: run[k] for k in ("method", "trial", "seed")} for run in curves]
+    path = root / "plan.json"
+    path.write_text(json.dumps(plan[:2]))
+    monkeypatch.setattr(screen.os, "sched_getaffinity", lambda _: {1})
+    monkeypatch.setattr(screen.subprocess, "check_output", lambda *a, **k: "rev")
+    ticks = iter(i * 6_000_000 for i in range(2 * (len(plan) + 1)))
+    monkeypatch.setattr(screen, "child_cpu_us", lambda: next(ticks))
+    calls = iter([None, *curves])
+
+    def fit(cmd, stdout, stderr):
+        run = next(calls)
+        if run is None:
+            return SimpleNamespace(returncode=1)
+        assert cmd[cmd.index("ml32m") + 1] == run["method"]
+        assert int(cmd[cmd.index("--seed") + 1]) == run["seed"]
+        assert json.loads(cmd[-1]) == run["trial"]
+        stdout.write(
+            json.dumps({**run, "cpu_s": 5, "curve": [dict(p, cpu_s=p["step"] / 10) for p in run["curve"]]}).encode()
+        )
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(screen.subprocess, "run", fit)
+    assert screen.attempt(root)["returncode"] == 1
+    assert screen.attempt(root)["limit_s"] == 90
+    for invalid in ([plan[1]], [plan[0], plan[0]], [plan[0], plan[2]]):
+        path.write_text(json.dumps(invalid))
+        with pytest.raises(ValueError, match="plan"):
+            screen.attempt(root)
+    path.write_text(json.dumps([plan[0], plan[4]]))
+    with pytest.raises(ValueError, match="changed search plan"):
+        screen.attempt(root)
+    path.write_text(json.dumps(plan))
+    with pytest.raises(ValueError, match="incomplete"):
+        confirm.proposal(root)
+    for _ in plan[1:]:
+        screen.attempt(root)
+    result = confirm.proposal(root)
+    assert result["completed"] == {"svd": 4, "cb": 3, "bayes": 3}
+    assert result["charged_us"] == {"svd": 30_000_000, "cb": 18_000_000, "bayes": 18_000_000}
+    assert result["selection"]["quality"]["svd"]["candidate"] == 1
+    with pytest.raises(ValueError, match="no further"):
+        screen.attempt(root)
+    ledger = root / "ledger.jsonl"
+    original = ledger.read_text()
+    rows = [json.loads(line) for line in original.splitlines()]
+    for update in (dict(cpu_us=1), dict(cpu_us=100_000_000), dict(sha256="wrong")):
+        ledger.write_text("\n".join(json.dumps(r if i != len(rows) - 1 else r | update) for i, r in enumerate(rows)))
+        with pytest.raises(ValueError):
+            confirm.proposal(root)
+    ledger.write_text(original)
+    (root / "pending.json").touch()
+    with pytest.raises(ValueError, match="unreconciled"):
+        confirm.proposal(root)

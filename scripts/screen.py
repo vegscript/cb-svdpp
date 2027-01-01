@@ -1,4 +1,4 @@
-"""Charge one 1M screening attempt or audit the completed validation curves."""
+"""Charge one planned fit, including failed attempts, or audit the 1M screen."""
 
 import argparse
 import fcntl
@@ -16,8 +16,10 @@ ALLOWANCE = SEARCH_SECONDS // 2
 METHODS = ("svd", "cb", "bayes")
 
 
-def balances(records):
+def balances(records, allowance_us=None):
     """Derive each start limit and candidate from the preceding attempts."""
+    if allowance_us is None:
+        allowance_us = ALLOWANCE * 1_000_000
     charged = dict.fromkeys(METHODS, 0)
     completed = dict.fromkeys(METHODS, 0)
     for position, row in enumerate(records):
@@ -29,7 +31,7 @@ def balances(records):
         if (
             row["candidate"] != index
             or row["stem"] != stem
-            or row["limit_s"] != cpu_limit(charged[name])
+            or row["limit_s"] != cpu_limit(charged[name], allowance_us)
             or type(row["returncode"]) is not int
             or type(row["cpu_us"]) is not int
             or row["cpu_us"] <= 0
@@ -37,14 +39,14 @@ def balances(records):
             raise ValueError(f"invalid accounting at {stem}")
         charged[name] += row["cpu_us"]
         completed[name] += int(row["returncode"] == 0)
-        if charged[name] > ALLOWANCE * 1_000_000:
+        if charged[name] > allowance_us:
             raise ValueError(f"screening budget exceeded for {name}")
     return charged, completed
 
 
-def cpu_limit(spent):
+def cpu_limit(spent, allowance_us):
     # Whole seconds for RLIMIT_CPU, with a second reserved for launch and accounting.
-    limit = (ALLOWANCE * 1_000_000 - spent) // 1_000_000 - 1
+    limit = (allowance_us - spent) // 1_000_000 - 1
     if limit < 1:
         raise ValueError("screening CPU budget exhausted")
     return limit
@@ -55,7 +57,60 @@ def child_cpu_us():
     return round((usage.ru_utime + usage.ru_stime) * 1_000_000)
 
 
-def attempt(root, method, index, command):
+def search_inputs(root):
+    from scripts.classic_study import BayesianTrial, Trial
+    from scripts.select_profiles import digest, search_allowance
+    from scripts.study_inputs import REGISTRY
+
+    refs = [json.loads((root / "references" / f"{name}.json").read_text()) for name in METHODS]
+    allowance = search_allowance(refs, json.loads(REGISTRY.read_text()))
+    if allowance != json.loads((root / "allowance.json").read_text()):
+        raise ValueError("search allowance differs from the reference fits")
+    plan = json.loads((root / "plan.json").read_text())
+    if not plan or plan[0] != dict(method="svd", seed=1, trial=refs[0]["trial"]):
+        raise ValueError("start the plan with the SVD++ reference")
+    seen = {}
+    for spec in plan:
+        name, trial = spec["method"], spec["trial"]
+        seeds = seen.setdefault((name, digest(trial)), set())
+        cls = BayesianTrial if name == "bayes" else Trial
+        if (
+            set(spec) != {"method", "trial", "seed"}
+            or name not in METHODS
+            or spec["seed"] not in (1, 3, 7)
+            or spec["seed"] in seeds
+            or (not seeds and spec["seed"] != 1)
+            or asdict(cls(**trial)) != trial
+            or (name == "svd" and trial["alpha"] != 0)
+            or (name == "cb" and not 0 < trial["alpha"] <= 1)
+        ):
+            raise ValueError("invalid planned fit")
+        seeds.add(spec["seed"])
+    return allowance, plan
+
+
+def planned_runs(records, allowance, plan):
+    """Check all announced prefixes, including the ones used by failed attempts."""
+    from scripts.select_profiles import digest
+
+    position = announced = 0
+    checksums = {}
+    for row in records:
+        size = row["planned"]
+        if size not in checksums:
+            checksums[size] = digest([allowance, plan[:size]])
+        if not (announced <= size <= len(plan) and position < size and checksums[size] == row["plan_sha256"]):
+            raise ValueError("changed search plan")
+        spec = plan[position]
+        if spec["method"] != row["method"]:
+            raise ValueError("unexpected method in search plan")
+        announced = size
+        if row["returncode"] == 0:
+            position += 1
+            yield row, spec
+
+
+def attempt(root, method=None, index=None, command=None):
     root.mkdir(parents=True, exist_ok=True)
     with (root / "ledger.jsonl").open("a+") as ledger:
         fcntl.flock(ledger, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -63,12 +118,45 @@ def attempt(root, method, index, command):
         history = [json.loads(line) for line in ledger]
         if (root / "pending.json").exists():
             raise ValueError("unreconciled screening attempt")
-        charged, completed = balances(history)
-        limit = cpu_limit(charged[method])
+        extra = {}
+        allowance_us = ALLOWANCE * 1_000_000
+        if command is None:
+            from scripts.select_profiles import digest
+
+            allowance, plan = search_inputs(root)
+            position = sum(1 for _ in planned_runs(history, allowance, plan))
+            if position >= len(plan):
+                raise ValueError("no further trial planned")
+            spec = plan[position]
+            method = spec["method"]
+            extra = dict(planned=len(plan), plan_sha256=digest([allowance, plan]))
+            allowance_us = int(allowance["per_family_cpu_s"] * 1_000_000)
+            context = allowance["context"]
+            if (
+                os.sched_getaffinity(0) != {context["cpu"]}
+                or subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != context["revision"]
+            ):
+                raise ValueError("search requires the reference CPU and revision")
+            command = [
+                sys.executable,
+                "-m",
+                "scripts.profile_models",
+                context["dataset"],
+                method,
+                "--curve",
+                "--seed",
+                str(spec["seed"]),
+                "--overrides",
+                json.dumps(spec["trial"]),
+            ]
+        charged, completed = balances(history, allowance_us)
+        limit = cpu_limit(charged[method], allowance_us)
+        if extra:
+            index = completed[method]
         if index != completed[method]:
             raise ValueError(f"expected candidate {completed[method]}")
         stem = f"{len(history):03d}-{method}-{index}"
-        record = dict(method=method, candidate=index, limit_s=limit, stem=stem)
+        record = dict(method=method, candidate=index, limit_s=limit, stem=stem, **extra)
         pending = root / "pending.json"
         with pending.open("x") as stream:
             json.dump(record, stream)
@@ -85,6 +173,17 @@ def attempt(root, method, index, command):
         os.fsync(ledger.fileno())
         pending.unlink()
         return record
+
+
+def verified_result(root, record):
+    stem = record["stem"]
+    payload = (root / f"{stem}.json").read_bytes()
+    if hashlib.sha256(payload).hexdigest() != record["sha256"]:
+        raise ValueError(f"changed screening result at {stem}")
+    run = json.loads(payload)
+    if run["method"] != record["method"] or not 0 < round(run["cpu_s"] * 1_000_000) <= record["cpu_us"] + 1:
+        raise ValueError(f"inconsistent screening result at {stem}")
+    return run
 
 
 def audit(root):
@@ -108,10 +207,7 @@ def audit(root):
                 raise ValueError(f"unknown candidate at {stem}")
             if record["returncode"]:
                 continue
-            payload = (root / f"{stem}.json").read_bytes()
-            if hashlib.sha256(payload).hexdigest() != record["sha256"]:
-                raise ValueError(f"changed screening result at {stem}")
-            run = json.loads(payload)
+            run = verified_result(root, record)
             cohort = {key: run[key] for key in MATCH}
             if context is None:
                 context = cohort
@@ -121,10 +217,8 @@ def audit(root):
                 or run["split_seed"] != 1103
                 or run["seed"] != 1
                 or run["candidate"] != index
-                or run["method"] != name
                 or run["trial"] != asdict(plans[name][index])
                 or run["myfm"] != ("0.4.0" if name == "bayes" else None)
-                or round(run["cpu_s"] * 1_000_000) > record["cpu_us"] + 1
             ):
                 raise ValueError(f"inconsistent screening result at {stem}")
             check_curve(run)
@@ -157,9 +251,18 @@ def audit(root):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("method", choices=(*METHODS, "report"))
+    parser.add_argument("method", choices=(*METHODS, "report", "next"))
+    parser.add_argument("--root", type=Path, help="large-release evidence directory for next")
     parser.add_argument("index", type=int, nargs="?")
     args = parser.parse_args()
+    if args.method == "next":
+        if args.index is not None or not args.root:
+            parser.error("next requires --root and no index")
+        record = attempt(args.root)
+        print(json.dumps(record))
+        sys.exit(int(record["returncode"] != 0))
+    if args.root:
+        parser.error("--root requires next")
     root = Path("artifacts/benchmarks/scale-1m-screen")
     if args.method == "report":
         if args.index is not None:

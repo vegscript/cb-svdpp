@@ -586,15 +586,47 @@ request. Use bootstrap seed 619 for both. Linux peak RSS fell from
 and U observed users, residual storage falls from MSR to R values
 alongside the same MSU sums. The reduction concerns analysis only.
 
+### Charging the large-release search
+
+Use one private directory per release. Store the three reference
+profiles as `references/{svd,cb,bayes}.json` and the unmodified
+`--allowance` output as `allowance.json`. Use the same clean code
+revision, native binary and CPU throughout calibration and search.
+Publish the ordered list for each stage before running it. Keep
+`plan.json` as a JSON array with one object per fit. Each object has
+exactly `method`, `seed` and `trial` (the complete trial object as
+emitted by the profiler). Begin with the original seed-1 SVD++ control.
+Append new stages without changing the order or content of the earlier
+ones. A finalist's seeds 3 and 7 must follow its seed-1 fit.
+
+Run `python -m scripts.screen next --root "$root"` once per attempt
+within the agreed allocation. The driver locks the ledger and checks
+the prior plan prefixes against their recorded lengths and digests.
+Each digest covers the allowance and all entries announced before
+that attempt. A failed trial consumes CPU and leaves the plan position
+unchanged. The next fit is at the zero-based position equal to the
+number of successes. The per-family index counts successful fits
+in that family, including additional seeds. For each family start from
+the common allowance in microseconds rounded down and apply the same
+one-second reserve and child CPU accounting as in the 1M screen.
+
+Before confirmation, replay the whole ledger. For each successful
+attempt check the curve bytes, measured CPU against the charge, method,
+seed, full settings and reference context. Group by method and complete
+settings in seed-1 order. Require a completed plan and the usual seed
+checks. An incomplete search can be reported separately. It cannot
+silently drop an expensive trial or open the test set. Hashes establish
+consistency with the recorded evidence. External review of the
+published plan, allocation and logs remains necessary.
+
 ## Committed confirmation and paired reports
 
-Keep the evidence for one release together in a private directory.
-It contains the ordered `index.json` described above, all its curves
-and `ledger.jsonl` with every attempt. Audit charges, order, completion,
-convergence and any unresolved boundaries before accepting the proposal.
-The digest binds the reviewed ledger bytes. It cannot detect omitted
-trials at the source. Keep all raw ratings, per-row residuals and
-working files out of Git.
+Keep the references, allowance, plan, ledger, logs and curves for each
+release together. The confirmation proposal derives the same ordered
+groups as the exploratory index directly from successful ledger entries.
+The separate index cannot override this order. Review convergence and
+open boundaries before accepting the proposal. Keep raw ratings,
+per-row residuals and working files out of Git.
 
 After review, serialize `scripts.confirm.proposal(Path(root))` as JSON
 at `configs/experiments/scale-<dataset>-confirmation.json`. Commit it
@@ -641,3 +673,14 @@ fresh seeds and both splits. All 70 fits completed. Both reports used
 prediction, mismatched evidence, altered code, reordered residuals,
 missed deadlines, reversed contrasts and the strict margin. This
 exercises the procedure without scoring a MovieLens test set.
+
+A second isolated workflow check used 5,000 synthetic ratings,
+three reference fits and an artificial extra 45 CPU seconds per
+reference to leave room for process startup. The first stage announced
+three seed-1 fits, the next added six finalist fits. Replaying all nine
+charges produced three distinct profiles. Both splits completed 15
+confirmation fits and three pairwise comparisons with 30,000 draws.
+These synthetic timings do not set a MovieLens allowance. The
+[ledger tests](../tests/unit/test_confirmation.py) separately exercise
+an unsuccessful attempt, altered plans, partial searches, undercharging
+and exhaustion of the common budget.
