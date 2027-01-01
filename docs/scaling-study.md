@@ -619,6 +619,33 @@ this procedural check. CB used epoch 15 and the Bayesian reference
 used all 128 sweeps in both comparisons. The latter is a known short
 chain. These results provide no comparison of tuned model quality.
 
+### Stability at the selected Gibbs step
+
+The final chain can include draws outside the replay. Freeze the
+[existing stability checks](math/streaming-bayes.md#chain-length-diagnostic)
+at each Bayesian finalist's seed-1 minimum, its full length and every
+selected Bayesian deadline step. Deduplicate by candidate and step.
+Never use these checks to change a selection or replace a missing run.
+
+At iteration t after B discarded draws use only the first K = t − B
+retained draws. Compare the three cumulative validation RMSEs at
+⌊K/2⌋ and K, averaging the paired changes across seeds 1, 3 and 7.
+All K draws contribute to the predictor. For the two scalar diagnostics
+only, split each trace into its first and last ⌊K/2⌋ entries. This
+omits the middle observation at odd K and keeps equal half lengths.
+Compute the diagnostic SD on those same entries. Report stability
+only when both traces have R-hat < 1.01, bulk ESS ≥ 400 and MCSE
+≤ 0.001 and the absolute mean paired change is ≤ 0.001. Record
+unknown stability for fewer than eight draws or missing repeat chains.
+A failing or unknown check leaves stability unresolved. These are
+descriptive validation results conditional on the selected length.
+
+Check the saved 100K validation triplets with 64, 256 and 1,024
+retained draws. Compare the selected and final steps with independent
+rank and lag calculations (absolute 1e−12, relative 1e−11). Preserve
+every previous choice and check that later draws cannot affect an
+earlier step. No new fits or test access enter this comparison.
+
 ### Repeating the timing assessment
 
 Freeze the seed-1 choices before test scoring. For each chosen deadline
