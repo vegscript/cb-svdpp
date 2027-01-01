@@ -578,3 +578,24 @@ process peak RSS was 5055.91 MiB. The service used no swap.
 These measurements isolate scoring one resident draw. The fit call
 dominates this workload even with the original scorer. Its setup and
 sampling costs require separate investigation on longer chains.
+
+### Matched eight-sweep check on 1M
+
+Complete the two-by-two comparison of 100K and 1M, one and eight
+sweeps, with the missing 1M eight-sweep cell. Keep split 1103, rank
+32, seed 1 and default priors. Before timing, retain the first eight
+draws from both encodings and compare the intercept, biases, factors
+and all raw validation scores at each step. Average the raw scores from
+sweep five onward and compare clipped prefix RMSE. Match the last four
+CSR scores against the earlier stored-model check on the same release.
+Require finite outputs and maximum absolute differences ≤ 1e−10 for
+the two encodings, ≤ 1e−12 for the stored CSR replay.
+
+If these checks pass, run the existing
+`python -m scripts.benchmark_blocks --relations ml1m --sweeps 8`
+on one pinned CPU. Keep the same warmups, ten balanced pairs, final
+draw check and timing rule. The timed arms each retain one draw.
+The validation matrix is resident in both cases. This tests whether
+the earlier timing result survives seven additional sweeps at fixed
+size. Neither subtract timings from different sessions to estimate
+a per-sweep cost nor use these runs to select a posterior predictor.
