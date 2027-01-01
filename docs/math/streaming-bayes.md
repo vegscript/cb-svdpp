@@ -627,6 +627,63 @@ cannot establish the time or numerical agreement of a complete
 reference chain, or performance at 20M and 32M. Keep CSR as the
 reference until those checks are available.
 
+### Full-length encoding check on 1M
+
+Use the registered 1M training and validation rows on split 1103.
+Compare the same two training designs on seed 1 for the original
+128 rank-32 sweeps, with 64 discarded draws and default priors.
+This is a numerical development check. Do not select a profile,
+score test rows or count either arm toward the workstation search.
+
+First require identical CSR arrays after expanding the two identity
+blocks in column order. At every sweep compare intercept, all biases,
+all factors and the 100,020 raw validation predictions from the same
+validation CSR. Check each arm's raw scores against the native biased
+dot product. Reproduce the earlier stored CSR draw scores for steps
+5 through 8 to 1e−12. After burn-in compare the two running means of
+raw predictions and clipped validation RMSE at every prefix. Retain
+only the last draw in each sampler and check its ordinary prediction
+against the last callback. Require ordered callbacks, finite results,
+and maximum absolute discrepancies ≤ 1e−10 across representations
+or ≤ 1e−12 between scorers on one draw. Report maxima with step
+numbers. Any failure rules out substitution under this criterion.
+
+Keep one reference trace in local memory. At F = 9,746 features the
+128 snapshots of the intercept, biases, factors and raw scores take
+8 × 128 × (1 + 33F + 100,020) bytes. Run serially on one pinned CPU
+under 3 GB without swap. Do not time these instrumented fits as a
+performance comparison. Agreement on this split cannot establish
+convergence or equivalence at higher ranks or on larger releases.
+
+Run `python -m scripts.check_relations` from the pinned environment.
+At `66876b7` on U300 CPU 1, both designs passed the expansion check.
+The 431,758,336-byte trace stayed in memory. Across 128 sweeps the
+two chains produced 12,802,560 paired raw scores. Each sampler's
+ordinary last-draw prediction matched its final callback exactly.
+
+| Quantity | Maximum absolute difference | Sweep |
+|---|---:|---:|
+| Intercept | 1.110223e−14 | 98 |
+| Biases | 2.967071e−14 | 110 |
+| Factors | 1.773581e−13 | 83 |
+| Raw validation score | 2.042810e−13 | 113 |
+| Running mean after burn-in | 1.190159e−13 | 65 |
+| Clipped prefix RMSE | 2.220446e−16 | 114 |
+| Native vs sparse scorer, CSR fit | 1.065814e−14 | 22 |
+| Native vs sparse scorer, blocks fit | 9.769963e−15 | 15 |
+
+The SHA-256 of the four row-major float64 CSR score vectors at
+steps 5–8 matched the earlier stored-model run exactly
+(`f4ad1a974bafa7e78649866c077734ad0ce688956d72dfed70ffdffb05eaa3f7`).
+Both final clipped validation RMSEs were 0.838671105793301.
+The combined service peak was 718.3 MiB without swap.
+
+The largest raw discrepancy grew from about 6.22e−15 in the short
+check to 2.04e−13. All checks passed the prespecified tolerances.
+This supports testing blocks at larger scale. The earlier 35.2%
+reduction applies only to the eight-sweep benchmark. This instrumented
+replay makes no full-chain speed claim. CSR remains the reference.
+
 ## Stored reference capacity at full feature width
 
 The unmodified reference fit used to set the CPU allowance stores
@@ -718,31 +775,3 @@ posterior but still needs a measured workspace check. The original
 rank-32, 64-draw reference is below this arithmetic cutoff. Only a
 full monitored fit can establish its actual peak. Do not add peaks
 from separate one-sweep and synthetic runs.
-
-### Full-length encoding check on 1M
-
-Use the registered 1M training and validation rows on split 1103.
-Compare the same two training designs on seed 1 for the original
-128 rank-32 sweeps, with 64 discarded draws and default priors.
-This is a numerical development check. Do not select a profile,
-score test rows or count either arm toward the workstation search.
-
-First require identical CSR arrays after expanding the two identity
-blocks in column order. At every sweep compare intercept, all biases,
-all factors and the 100,020 raw validation predictions from the same
-validation CSR. Check each arm's raw scores against the native biased
-dot product. Reproduce the earlier stored CSR draw scores for steps
-5 through 8 to 1e−12. After burn-in compare the two running means of
-raw predictions and clipped validation RMSE at every prefix. Retain
-only the last draw in each sampler and check its ordinary prediction
-against the last callback. Require ordered callbacks, finite results,
-and maximum absolute discrepancies ≤ 1e−10 across representations
-or ≤ 1e−12 between scorers on one draw. Report maxima with step
-numbers. Any failure rules out substitution under this criterion.
-
-Keep one reference trace in local memory. At F = 9,746 features the
-128 snapshots of the intercept, biases, factors and raw scores take
-8 × 128 × (1 + 33F + 100,020) bytes. Run serially on one pinned CPU
-under 3 GB without swap. Do not time these instrumented fits as a
-performance comparison. Agreement on this split cannot establish
-convergence or equivalence at higher ranks or on larger releases.
