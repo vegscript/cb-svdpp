@@ -626,3 +626,35 @@ advantage persists beyond the first sweep. This comparison still
 cannot establish the time or numerical agreement of a complete
 reference chain, or performance at 20M and 32M. Keep CSR as the
 reference until those checks are available.
+
+## Stored reference capacity at full feature width
+
+The unmodified reference fit used to set the CPU allowance stores
+64 rank-32 draws. A single streamed sweep cannot measure the cost of
+retaining these draws or returning the predictor to Python. Isolate
+that cost with synthetic ratings at the registered 20M and 32M user
+and item counts. Do not load MovieLens ratings. For F = U + I, let
+D = 8(1 + 33F) bytes. Over the retained half of the 128 sweeps the
+final payload is 64D. During the fit the reference also holds its
+training CSR, with 28n + 4 bytes for n rows and int32 indices.
+These two terms exclude sampler workspace and temporary copies.
+
+Use the default Bayesian trial and seed 1. For row j from 0 to
+max(U,I) − 1, use IDs j mod U and j mod I, with rating 1 + (j mod 5).
+This gives every parameter row training support. For 4,096 synthetic
+queries, draw user IDs then item IDs uniformly with NumPy seed 619.
+Check every callback in order. Accumulate raw scores over draws 65
+through 128 and compare their mean with the returned predictor on
+those queries. Require finite scores, maximum absolute difference
+at most 1e−12 and identical predictions on a second call.
+
+Measure cumulative process peak RSS after burn-in, at the last
+callback, after the fit returns and after both prediction calls.
+Never access the list of stored samples during the probe. Run each
+release in a fresh single-core process under 6 GB with swap disabled.
+Start with 20M. Proceed to 32M only if the first check passes and
+scaling the entire observed peak by the ratio of draw sizes leaves
+at least 300 MB below the process allocation. This is a conservative
+admission heuristic, not a memory guarantee. The row counts and
+access patterns are synthetic. Neither training time nor accuracy
+transfers, and the full reference fit remains unverified.
