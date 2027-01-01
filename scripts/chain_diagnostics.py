@@ -36,9 +36,11 @@ def _ess(x):
 
 def diagnostics(values):
     x = np.asarray(values, dtype=float)
-    if x.ndim != 2 or len(x) < 2 or x.shape[1] < 8 or x.shape[1] % 2 or not np.isfinite(x).all():
-        raise ValueError("expected finite chains with equal even lengths of at least eight")
-    halves = x.reshape(2 * len(x), -1)
+    if x.ndim != 2 or len(x) < 2 or x.shape[1] < 8 or not np.isfinite(x).all():
+        raise ValueError("expected finite chains with equal lengths of at least eight")
+    half = x.shape[1] // 2
+    # At odd lengths the two equal halves exclude only the middle observation.
+    halves = np.stack((x[:, :half], x[:, -half:]), axis=1).reshape(2 * len(x), half)
 
     def normalize(arr):
         ranks = rankdata(arr).reshape(arr.shape)
@@ -55,7 +57,7 @@ def diagnostics(values):
         rhat=max(rhat(bulk), rhat(folded)),
         bulk_ess=_ess(bulk),
         mean_ess=mean_ess,
-        mcse=float(x.std(ddof=1) / np.sqrt(mean_ess)),
+        mcse=float(halves.std(ddof=1) / np.sqrt(mean_ess)),
     )
 
 
@@ -92,6 +94,24 @@ def analyze(runs, prefixes):
         )
         previous = scores
     return dict(seeds=[r["seed"] for r in runs], trial=runs[0]["trial"], prefixes=results)
+
+
+def stability(runs, step):
+    """Diagnose the exact validation prefix chosen for replay."""
+    k = step - runs[0]["curve"][0]["step"] + 1
+    if not 1 <= k <= len(runs[0]["curve"]):
+        raise ValueError("step outside retained draws")
+    if len(runs) == 1 or k < 8:
+        return dict(retained=k, stable=None, reason="single chain" if len(runs) == 1 else "short prefix")
+    if [run["seed"] for run in runs] != [1, 3, 7]:
+        raise ValueError("expected ordered finalist seeds")
+    result = analyze(runs, [k])["prefixes"][0]
+    changes = [r["curve"][k - 1]["rmse"] - r["curve"][k // 2 - 1]["rmse"] for r in runs]
+    traces = {key: result[key] for key in ("draw_mean", "draw_rmse")}
+    stable = abs(float(np.mean(changes))) <= 0.001 and all(
+        t["rhat"] < 1.01 and t["bulk_ess"] >= 400 and t["mcse"] <= 0.001 for t in traces.values()
+    )
+    return dict(retained=k, stable=stable, paired_change=changes, **traces)
 
 
 if __name__ == "__main__":

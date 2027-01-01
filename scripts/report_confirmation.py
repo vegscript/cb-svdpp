@@ -88,7 +88,8 @@ def summarize(root, frozen, split_seed, test, *, draws=30000):
         draws=draws,
         profiles=results,
         frontier=frontier([result["cost"] for result in results]),
-        quality=compare(selection["quality"], primary),
+        quality=dict(validation=selection["quality"], **compare(selection["quality"], primary)),
+        validation_gibbs_checks=selection["gibbs_checks"],
         deadlines=deadlines,
     )
 

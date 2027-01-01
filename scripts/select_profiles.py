@@ -138,7 +138,16 @@ def select(groups, registry):
                 rmse=point["rmse"],
                 repeats=repeats or None,
             )
+    from scripts.chain_diagnostics import stability
+
+    checks = set()
+    for choice in candidates["bayes"]:
+        i = choice["candidate"]
+        checks.add((i, choice["step"]))
+        checks.add((i, runs[i]["trial"]["iterations"]))
+    checks.update((row["candidate"], row["step"]) for row in deadlines["bayes"].values() if row is not None)
     return dict(
+        gibbs_checks=[dict(candidate=i, step=t, **stability(groups[i], t)) for i, t in sorted(checks)],
         context={key: base[key] for key in MATCH},
         myfm="0.4.0",
         release_sha256=digest(release),

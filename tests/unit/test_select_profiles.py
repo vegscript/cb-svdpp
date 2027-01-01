@@ -174,3 +174,37 @@ def test_allowance_requires_three_complete_matching_reference_measurements():
     reports[-1]["samples"] -= 1
     with pytest.raises(ValueError):
         search_allowance(reports, registry)
+
+
+def test_freeze_checks_bayesian_minimum_full_chain_and_distinct_deadline_steps():
+    import numpy as np
+
+    groups, registry = panel()
+    rng = np.random.default_rng(42)
+    for run in groups[-1]:
+        run["trial"] = asdict(BayesianTrial(iterations=2064, retained=2048))
+        run.update(cpu_s=2064, wall_s=2064)
+        run["curve"] = [
+            dict(
+                step=i + 16,
+                rmse=0.9 + abs(i - 2001) * 1e-7,
+                draw_mean=rng.normal(3, 0.001),
+                draw_rmse=rng.normal(1, 0.001),
+                cpu_s=i + 16,
+                wall_s=i + 16,
+                peak_rss_kib=100,
+            )
+            for i in range(1, 2049)
+        ]
+    report = select(groups, registry)
+    checks = report["gibbs_checks"]
+    assert [(r["candidate"], r["step"]) for r in checks] == [(3, t) for t in (60, 600, 2017, 2064)]
+    assert not checks[0]["stable"]
+    assert checks[2]["stable"] and checks[2]["retained"] == 2001
+    assert report["quality"]["bayes"]["step"] == 2017
+    screened = deepcopy(groups[-1][0])
+    screened["trial"]["rank"] = 64
+    screened["curve"][44 - 1]["rmse"] = 0.8
+    groups.append([screened])
+    check = select(groups, registry)["gibbs_checks"][-1]
+    assert check == dict(candidate=4, step=60, retained=44, stable=None, reason="single chain")

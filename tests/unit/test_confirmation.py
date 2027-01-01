@@ -166,6 +166,7 @@ def test_common_draws_match_separate_families_and_reject_swapped_outputs(tmp_pat
             context=dict(dataset="ml32m"),
             profiles=[dict(method=m) for m in methods],
             quality=quality,
+            gibbs_checks=[dict(candidate=2, step=64, stable=False)],
             deadlines=budgets,
         )
     )
@@ -193,6 +194,8 @@ def test_common_draws_match_separate_families_and_reject_swapped_outputs(tmp_pat
             (path / "result.json").write_text(json.dumps(record))
     report = summarize(tmp_path, frozen, 2909, target, draws=131)
     assert report["quality"]["winner"] == "cb"
+    assert report["quality"]["validation"] == quality
+    assert report["validation_gibbs_checks"] == frozen["selection"]["gibbs_checks"]
     assert report["deadlines"]["60"]["validation"] == {m: rows["60"] for m, rows in budgets.items()}
     # CB is fastest among the quality choices but has the highest one-run peak.
     # SVD profile 0 dominates Bayesian MF.

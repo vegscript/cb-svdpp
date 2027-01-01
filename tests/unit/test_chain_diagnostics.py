@@ -3,7 +3,7 @@ from statistics import NormalDist
 import numpy as np
 import pytest
 
-from scripts.chain_diagnostics import analyze, diagnostics
+from scripts.chain_diagnostics import analyze, diagnostics, stability
 
 
 def test_ranks_and_fft_match_direct_finite_sums():
@@ -56,7 +56,7 @@ def test_diagnostics_detect_stuck_location_and_scale():
     assert healthy["rhat"] < 1.01 and healthy["bulk_ess"] > 400
     assert diagnostics(x + np.arange(3)[:, None] * 4)["rhat"] > 1.5
     assert diagnostics(x * (10.0 ** np.arange(3))[:, None])["rhat"] > 1.2
-    for bad in [x[:1], x[:, :-1], x[:, :4], x * np.nan, np.ones_like(x)]:
+    for bad in [x[:1], x[:, :4], x * np.nan, np.ones_like(x)]:
         with pytest.raises(ValueError):
             diagnostics(bad)
 
@@ -98,6 +98,19 @@ def test_matched_independent_prefixes_only():
     result = analyze(runs, [8, 16])
     assert result["prefixes"][0]["paired_change"] is None
     assert result["prefixes"][1]["paired_change"] == pytest.approx([-1 / 16, -3 / 16, -7 / 16])
+    selected = stability(runs, 19)
+    assert selected["retained"] == 15 and not selected["stable"]
+    assert selected["paired_change"] == pytest.approx([seed * (1 / 15 - 1 / 7) for seed in (1, 3, 7)])
+    for key in ("draw_mean", "draw_rmse"):
+        equal = [[p[key] for p in (r["curve"][:7] + r["curve"][8:15])] for r in runs]
+        assert selected[key] == diagnostics(equal)
+        for r in runs:
+            r["curve"][15][key] += 10
+    assert stability(runs, 19) == selected
+    assert stability(runs, 11)["stable"] is None
+    assert stability(runs[:1], 19)["stable"] is None
+    with pytest.raises(ValueError, match="outside"):
+        stability(runs, 21)
     for bad in ([8, 18], [8, 8], [-8, 8], []):
         with pytest.raises(ValueError):
             analyze(runs, bad)
