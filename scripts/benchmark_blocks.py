@@ -16,6 +16,7 @@ from threadpoolctl import threadpool_limits
 from recsys_lab import _native
 from recsys_lab.data.processed import load_ratings_data_from_manifest
 from recsys_lab.data.splitters import random_split_with_train_coverage
+from recsys_lab.metrics import rmse
 from recsys_lab.models.cb_svdpp import CBSVDppConfig, CBSVDppRecommender
 from recsys_lab.models.inference import build_user_context_cache, score_pairs
 from scripts.check_blocks import fixed_order
@@ -207,7 +208,12 @@ def draw_scoring(dataset):
     train, valid = split.train, split.validation
     trial = BayesianTrial(iterations=1, retained=1)
     model = trial.model(1)
-    trial.fit(model, train, design(train))
+    start = process_time_ns()
+    matrix = design(train)
+    ready = process_time_ns()
+    trial.fit(model, train, matrix)
+    fitted = process_time_ns()
+    del matrix
     (draw,) = model.predictor_.samples
     features = design(valid)
     users, items = valid.user_ids, valid.item_ids
@@ -215,8 +221,31 @@ def draw_scoring(dataset):
         "myfm": lambda: draw.predict_score(features, []),
         "native": lambda: score_draw(draw, users, items, train.n_users),
     }
-    result = paired_scores(kernels, lambda: (), 1e-12)
-    return dict(dataset=dataset, split_seed=seed, rows=len(valid), rank=trial.rank, **result)
+    sparse, native = kernels["myfm"](), kernels["native"]()
+    if sparse.shape != native.shape or sparse.shape != (len(valid),):
+        raise ValueError("invalid draw length")
+    raw_error = np.max(np.abs(sparse - native))
+    for scores in (sparse, native):
+        np.clip(scores, train.rating_min, train.rating_max, out=scores)
+    clipped_error = np.max(np.abs(sparse - native))
+    errors = [rmse(valid.ratings, x) for x in (sparse, native)]
+    if not (raw_error <= 1e-12 and clipped_error <= 1e-12 and abs(errors[0] - errors[1]) <= 1e-12):
+        raise ValueError("draw comparison failed")
+    clipped = dict(myfm=fingerprint(sparse), native=fingerprint(native))
+    del sparse, native
+    result = paired_scores(kernels, tuple, 1e-12)
+    return dict(
+        dataset=dataset,
+        split_seed=seed,
+        rows=len(valid),
+        rank=trial.rank,
+        design_cpu_ns=ready - start,
+        fit_cpu_ns=fitted - ready,
+        clipped_hashes=clipped,
+        clipped_error=float(clipped_error),
+        validation_rmse=errors,
+        **result,
+    )
 
 
 def relation_blocks(dataset, *, sweeps=None):
@@ -263,7 +292,7 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     for flag in ("--grouping", "--contexts", "--scoring", "--design", "--parallel"):
         modes.add_argument(flag, choices=["ml1m", "ml20m", "ml32m"])
-    modes.add_argument("--draw", choices=["ml100k", "ml1m"])
+    modes.add_argument("--draw", choices=["ml100k", "ml1m", "ml20m", "ml32m"])
     modes.add_argument("--relations", choices=["ml100k", "ml1m"])
     parser.add_argument("--sweeps", type=int, choices=[1, 8], help="override sweep count for --relations")
     options = parser.parse_args()

@@ -64,3 +64,33 @@ def test_paired_score_check_rejects_nonfinite_or_excessive_error():
     for bad in ([0, np.nan], [0, np.inf], [0, 2e-12], [0]):
         with pytest.raises(ValueError, match="raw score"):
             paired_scores({"reference": lambda: np.zeros(2), "candidate": lambda bad=bad: np.array(bad)}, tuple, 1e-12)
+
+
+def test_draw_comparison_replays_both_validation_vectors(monkeypatch):
+    from types import SimpleNamespace
+
+    from scripts import benchmark_blocks
+    from scripts.classic_study import BayesianTrial, design, fingerprint
+
+    pytest.importorskip("myfm")
+    _, data = fixture_model(0.08, "float32", 32, 0.03)
+    valid = data.subset(np.array([1, 0, 7, 1]), name="validation")
+    monkeypatch.setattr(
+        benchmark_blocks, "training_split", lambda name: (SimpleNamespace(train=data, validation=valid), 1103)
+    )
+    result = benchmark_blocks.draw_scoring("fixture")
+    trial = BayesianTrial(iterations=1, retained=1)
+    model = trial.model(1)
+    trial.fit(model, data, design(data))
+    raw = model.predict(design(valid))
+    assert result["rows"] == len(valid)
+    assert result["design_cpu_ns"] > 0 and result["fit_cpu_ns"] > 0
+    assert result["hashes"]["myfm"] == fingerprint(raw)
+    assert result["clipped_hashes"]["myfm"] == fingerprint(raw.clip(1, 5))
+    assert result["clipped_error"] <= result["max_error"] <= 1e-12
+    np.testing.assert_allclose(
+        result["validation_rmse"], np.sqrt(np.mean((raw.clip(1, 5) - valid.ratings) ** 2)), rtol=0, atol=1e-12
+    )
+    monkeypatch.setattr(benchmark_blocks, "score_draw", lambda *args: raw + 1e-5)
+    with pytest.raises(ValueError, match="draw comparison"):
+        benchmark_blocks.draw_scoring("fixture")

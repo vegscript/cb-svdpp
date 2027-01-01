@@ -540,3 +540,23 @@ resident split through validation. Process peak RSS increased from
 without swap under the same 6 GB ceiling. This establishes capacity
 for one sweep at rank 32. The two isolated runs under varying shared
 load cannot establish an end-to-end speedup or a systematic RSS change.
+
+### Pointwise check and scoring cost on 32M
+
+At split 2909, rank 32, seed 1 and one sweep, reuse the fitted draw
+for both scoring paths on every validation row. Require each path to
+reproduce its earlier clipped float64 SHA-256 from the separate runs,
+in order of scoring method below.
+
+| Scorer | Earlier run | SHA-256 |
+|---|---|---|
+| myFM | `4b7d98a` | `676c06ca6be66515babbcc1c28b30324cf02c875ed2bf1beb382197fdf8ccf80` |
+| Native | `b714b32` | `760534a07752c26fb8d6ce69b739494064121f3754aaa501f1b707ca6a64c8ea` |
+
+Require every raw, clipped and RMSE difference to be at most 1e−12
+in absolute value. Check the errors before timing. Then apply the
+same paired timing design as on 1M with resident validation inputs.
+Time training CSR construction and the fit call separately, once.
+The latter includes myFM setup, conversion, one sweep and storage.
+Do not interpret it as a steady-state sweep time. Use one pinned
+CPU and at most 6 GB without swap. Do not retain predictions on disk.
