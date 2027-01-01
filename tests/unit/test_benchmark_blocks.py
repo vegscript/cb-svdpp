@@ -146,3 +146,27 @@ def test_relation_chain_checks_each_draw_and_posterior_prefix(monkeypatch):
     monkeypatch.setattr(check_relations, "score_draw", lambda *args: score(*args) + 1e-8)
     with pytest.raises(ValueError, match="csr discrepancy"):
         check_relations.check(train, valid, trial)
+
+
+def test_isolated_encoding_check_matches_repeated_rows_and_rejects_bad_scores(monkeypatch):
+    from types import SimpleNamespace
+
+    from scripts import check_relations
+
+    pytest.importorskip("myfm")
+    _, data = fixture_model(0.08, "float32", 32, 0.03)
+    train = data.subset(np.array([2, 0, 3, 1, 0, 5, 6, 7]), name="train")
+    valid = data.subset(np.array([3, 4, 3, 5]), name="validation")
+    monkeypatch.setattr(
+        check_relations, "training_split", lambda _: (SimpleNamespace(train=train, validation=valid), 1103)
+    )
+    csr, reference = check_relations.single_sweep("fixture", False)
+    blocks, values = check_relations.single_sweep("fixture", True)
+    for result in (csr, blocks):
+        assert 0 < result["fit_peak_kib"] <= result["validation_peak_kib"]
+        assert result["scorer_error"] <= 1e-12
+    for name in ("intercept", "biases", "factors", "raw"):
+        np.testing.assert_allclose(reference[name], values[name], atol=1e-10, rtol=0)
+    monkeypatch.setattr(check_relations, "score_draw", lambda *args: np.full(len(valid), np.nan))
+    with pytest.raises(ValueError, match="scorer mismatch"):
+        check_relations.single_sweep("fixture", True)

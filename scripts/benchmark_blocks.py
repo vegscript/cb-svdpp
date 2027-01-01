@@ -248,10 +248,31 @@ def draw_scoring(dataset):
     )
 
 
-def relation_blocks(dataset, *, sweeps=None):
+def identity_relations(train):
     from myfm import RelationBlock
     from scipy.sparse import eye
 
+    return [
+        RelationBlock(train.user_ids, eye(train.n_users, format="csr")),
+        RelationBlock(train.item_ids, eye(train.n_items, format="csr")),
+    ]
+
+
+def fit_encoding(train, trial, blocks):
+    model = trial.model(1)
+    model.fit(
+        None if blocks else design(train),
+        train.ratings,
+        X_rel=identity_relations(train) if blocks else [],
+        n_iter=trial.iterations,
+        n_kept_samples=1,
+        grouping=[0] * train.n_users + [1] * train.n_items,
+        callback=lambda *_: (False, None),
+    )
+    return model
+
+
+def relation_blocks(dataset, *, sweeps=None):
     split, seed = training_split(dataset)
     valid = design(split.validation)
     if sweeps is None:
@@ -259,25 +280,7 @@ def relation_blocks(dataset, *, sweeps=None):
     trial = BayesianTrial(iterations=sweeps, retained=1)
 
     def fit(train, blocks):
-        model = trial.model(1)
-        if blocks:
-            features = None
-            relations = [
-                RelationBlock(train.user_ids, eye(train.n_users, format="csr")),
-                RelationBlock(train.item_ids, eye(train.n_items, format="csr")),
-            ]
-        else:
-            features, relations = design(train), []
-        model.fit(
-            features,
-            train.ratings,
-            X_rel=relations,
-            n_iter=sweeps,
-            n_kept_samples=1,
-            grouping=[0] * train.n_users + [1] * train.n_items,
-            callback=lambda *_: (False, None),
-        )
-        return model.predict(valid)
+        return fit_encoding(train, trial, blocks).predict(valid)
 
     kernels = {"csr": lambda train: fit(train, False), "blocks": lambda train: fit(train, True)}
     result = paired_scores(kernels, lambda: (copy(split.train),), 1e-10)

@@ -857,3 +857,29 @@ Using the [training history counts](implicit-blocks.md) gives
 traversal direction. The six-hour limit gives 34.73 and 22.09 CPU
 seconds per epoch, respectively, averaged over all work. These are
 break-even rates. Timing the two orders separately remains necessary.
+
+## Isolated full-row memory check for the two encodings
+
+Run one rank-32 sweep with default priors and seed 1 on each
+registered primary training split, first 1M, then 20M and 32M.
+Use a fresh worker per encoding. Keep a single draw and score the
+complete validation set with the same sparse predictor. Record the
+worker's cumulative peak RSS immediately after fitting and again
+after prediction. Only then copy the draw and check the native
+scorer. Keep the CSR parameter and score vectors in the parent
+for comparison, outside the second worker's RSS. Include all
+processes in the service memory cap. Do not retain arrays on disk.
+
+Use one pinned CPU, no swap, 6 GB per service. Check the 1M and
+20M runs before proceeding. On 32M, CSR has already completed a
+single sweep within this limit. For the new block fit require the
+20M worker peak times the larger of the training row and feature
+count ratios to be below 5.6 GB. This admission heuristic leaves
+space for the parent but cannot guarantee the worker peak.
+
+Require the earlier CSR clipped prediction hashes from `bae20b5`
+(1M and 20M) and `4b7d98a` (32M). Compare all fitted intercepts,
+biases, factors, raw scores and clipped RMSE across encodings to
+absolute tolerance 1e−10. For each draw require the native and
+sparse scores to agree within 1e−12. No test scoring, speed claim
+or change to the reference. These peaks apply to one sweep only.
