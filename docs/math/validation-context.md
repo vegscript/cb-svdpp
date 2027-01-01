@@ -226,3 +226,15 @@ load time, first prediction with empty model caches and repeated
 prediction on the same resident validation IDs. Exclude hashing and
 checks from timings. Writes close the archive without a durability
 flush. These measurements do not represent cold disk latency.
+
+### Transfer to longer histories
+
+Repeat the load comparison on the existing initial CB snapshot from
+the [earlier scaling run](../classic-performance.md) on MovieLens 20M
+split 1103. It has trained cluster assignments and zero CB epochs.
+Require the recorded dimensions and history visit totals. Compare
+parameters, histories and derived arrays byte for byte after every load.
+Outside timing, check unclipped and clipped scores for the first history
+item of every user and a warm repeat. Use the same binary, single CPU,
+pair schedule and acceptance criteria as on 1M. This measures reload
+at a larger size without a new fit or access to held-out ratings.
