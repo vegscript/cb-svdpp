@@ -254,6 +254,9 @@ Bayesian MF and reuses the native models' user and item caches. Both
 calls must return identical predictions. Peak process RSS includes
 imports. Hashing and diagnostic work counts follow the timing interval.
 This pilot does not measure model reload or tune any profile.
+See the [separate reload study](math/validation-context.md#reloading-saved-predictors)
+for paired measurements on saved 1M predictors and the initial
+20M CB snapshot.
 
 For a user with r training rows, h distinct items and g represented
 clusters, one history traversal per rating visits r·h items and r·g

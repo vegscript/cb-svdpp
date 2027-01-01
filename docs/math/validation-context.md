@@ -227,6 +227,30 @@ prediction on the same resident validation IDs. Exclude hashing and
 checks from timings. Writes close the archive without a durability
 flush. These measurements do not represent cold disk latency.
 
+### Reload results
+
+On the U300, CPU 1, the [unit tests](../../tests/unit/test_cb_math.py)
+covered 3,478 combinations of zero to four items from a three-ID
+alphabet partitioned into four rows. Each result matched testing the
+individual rows against their sorted sets. The archive tests also
+rejected an in-row duplicate and a reversal.
+
+At `e800aa5` all ten stored 1M models matched the `89a23c7` loader on
+every checked array and all 100,020 validation predictions per model.
+The second round trip matched as well. The original snapshots predate
+the order and decay configuration fields. Resaving with their defaults
+added 168 bytes per archive without changing the model.
+
+The [five-seed measurements](../reload-inference.csv) give the following
+medians. Prediction uses raw scores. Both calls include ID validation
+and allocate their outputs. The first call builds both factor caches.
+Rates are millions of predictions per second.
+
+| Model | Saved bytes | Save ms | First ms | Repeat ms | First rate | Repeat rate |
+|---|---:|---:|---:|---:|---:|---:|
+| SVD++ | 8,499,354 | 26.23 | 108.15 | 35.51 | 0.925 | 2.817 |
+| CB-SVD++ | 8,621,094 | 37.18 | 131.03 | 55.31 | 0.763 | 1.808 |
+
 ### Transfer to longer histories
 
 Repeat the load comparison on the existing initial CB snapshot from
@@ -238,3 +262,52 @@ Outside timing, check unclipped and clipped scores for the first history
 item of every user and a warm repeat. Use the same binary, single CPU,
 pair schedule and acceptance criteria as on 1M. This measures reload
 at a larger size without a new fit or access to held-out ratings.
+
+The 20M archive, checked at `34ccc62`, had 16,001,063 distinct
+history items across 138,493 users. The two visit totals matched
+the original run. All 138,493 paired queries gave byte-identical
+predictions. The archive SHA-256 before and after the benchmark was
+`c3393ede4e72bc564d0ab7f990cb5aa8405948d7b0e4abdaa0e8cd47256aa59c`.
+
+For the [paired reload measurements](../reload-timings.csv), times
+are median wall / CPU milliseconds. Ratios are medians of paired
+wall ratios with 95% bootstrap intervals. The OS cache was left
+intact between loads. The laptop had substantial concurrent
+load. Use the paired observations for the loader comparison only.
+
+| Archive | Bytes | Previous ms | Current ms | Current / previous | Load range |
+|---|---:|---:|---:|---:|---:|
+| 1M SVD++ | 8,499,186 | 81.81 / 74.72 | 26.74 / 25.66 | 0.3384 [0.2660, 0.3827] | 16.69–16.75 |
+| 1M CB | 8,620,926 | 80.33 / 75.15 | 34.80 / 31.48 | 0.4281 [0.3892, 0.4466] | 16.55–17.15 |
+| 20M CB initial | 140,283,086 | 1971.15 / 1775.56 | 837.76 / 696.13 | 0.4272 [0.3596, 0.4834] | 17.61–18.84 |
+
+All three checks passed the timing threshold with no failed pairs.
+The paired median reductions were 66.2%, 57.2% and 57.3%.
+The extra temporary mask on 20M occupied 16,001,064 bytes.
+Training and the prediction kernel are unchanged.
+
+To reproduce the comparison, use
+`git show 89a23c7:src/recsys_lab/models/cb_svdpp.py` to create
+`baseline.py` on a temporary import path. With the same native build
+in both arms, set `path` to the archive and run the following in a
+pinned process. Verify predictions separately on resident IDs as
+above. The archive checks and hashing are outside the timed load.
+
+```python
+from dataclasses import fields
+from baseline import CBSVDppRecommender as Previous
+from recsys_lab.models.cb_svdpp import CBSVDppRecommender as Current
+from scripts.benchmark_blocks import paired
+from scripts.classic_study import fingerprint
+
+def checksum(_, model):
+    arrays = [model.user_clusters, model.item_clusters]
+    arrays.extend(getattr(model, k) for k in model._shapes())
+    for table in (model.user_histories, model.user_cluster_histories):
+        arrays.extend(getattr(table, f.name) for f in fields(table))
+    return [fingerprint(a) for a in arrays]
+
+result = paired({"previous": Previous.load, "current": Current.load},
+                lambda: (path,), checksum)
+assert result["hashes"]["previous"] == result["hashes"]["current"]
+```
