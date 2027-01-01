@@ -3,12 +3,12 @@
 import numpy as np
 
 
-def loss_and_gradient(model, u, i, rating):
+def loss_and_gradient(model, u, i, rating, *, implicit_labels=None):
     cfg = model.config
     a, b = cfg.alpha, 1 - cfg.alpha
     x, w = model.user_clusters[u], model.item_clusters[i]
     items = model.user_histories.items_for_user(u)
-    groups = model.item_clusters[items]
+    groups = (model.item_clusters if implicit_labels is None else implicit_labels)[items]
     weight = 1 / np.sqrt(len(items)) if len(items) else 0
     q = b * model.item_factors[i] + a * model.item_cluster_factors[w]
     z = b * model.user_factors[u] + a * model.user_cluster_factors[x]
@@ -37,11 +37,11 @@ def loss_and_gradient(model, u, i, rating):
     return loss, gradient
 
 
-def reference_epoch(model, order, users, items, ratings, epoch_index=0):
+def reference_epoch(model, order, users, items, ratings, epoch_index=0, *, implicit_labels=None):
     rate = model.config.learning_rate
     for _ in range(epoch_index):
         rate *= model.config.rate_decay
     for r in order:
-        _, gradient = loss_and_gradient(model, users[r], items[r], ratings[r])
+        _, gradient = loss_and_gradient(model, users[r], items[r], ratings[r], implicit_labels=implicit_labels)
         for (name, row), derivative in gradient.items():
             getattr(model, name)[row] -= rate * derivative

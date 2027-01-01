@@ -1,10 +1,12 @@
 """Validation-only control for parameter sharing at a common initial prediction."""
 
+import argparse
 import csv
 import json
 import sys
 from copy import deepcopy
 from dataclasses import replace
+from itertools import product
 from pathlib import Path
 
 import numpy as np
@@ -29,25 +31,46 @@ def effects(r00, r01, r10, r11):
     return user, item, interaction
 
 
-def copies(initial, share_users, share_items):
+def split_effects(*scores):
+    """Split the original item effect without changing the user contribution."""
+    off, on = scores[:4], scores[4:]
+    user, joint, _ = effects(off[0], off[-1], on[0], on[-1])
+    q, y, _ = np.mean([effects(*off), effects(*on)], axis=0)
+    if abs(q + y - joint) > 1e-14:
+        raise ValueError("inconsistent item contrast")
+    return user, q, y
+
+
+def copies(initial, share_users, share_items, share_implicit):
     model = deepcopy(initial)
     if not share_users:
         model.user_cluster_factors = model.user_cluster_factors[model.user_clusters]
         model.n_user_clusters = len(model.user_clusters)
         model.user_clusters = np.arange(model.n_user_clusters, dtype=np.int32)
-    if not share_items:
-        model.item_cluster_factors = model.item_cluster_factors[model.item_clusters]
-        model.implicit_cluster_factors = model.implicit_cluster_factors[model.item_clusters]
-        model.n_item_clusters = len(model.item_clusters)
-        model.item_clusters = np.arange(model.n_item_clusters, dtype=np.int32)
-        h = model.user_histories
-        model.user_cluster_histories = UserClusterCountIndex(h.indptr, h.item_indices, np.ones_like(h.item_indices))
+    if not (share_items and share_implicit):
+        labels = model.item_clusters
+
+        # The two maps are consumed independently by the diagnostic kernel.
+        # Keep equal table heights without adding any reachable shared rows.
+        def rows(table, shared):
+            if shared:
+                return np.pad(table, ((0, len(labels) - len(table)), (0, 0)))
+            return table[labels]
+
+        model.n_item_clusters = len(labels)
+        model.item_cluster_factors = rows(model.item_cluster_factors, share_items)
+        model.implicit_cluster_factors = rows(model.implicit_cluster_factors, share_implicit)
+        if not share_items:
+            model.item_clusters = np.arange(len(labels), dtype=np.int32)
+        if not share_implicit:
+            h = model.user_histories
+            model.user_cluster_histories = UserClusterCountIndex(h.indptr, h.item_indices, np.ones_like(h.item_indices))
     model._user_context_cache = model._mixed_item_factors_cache = None
     return model
 
 
-def replay(initial, train, valid, epochs):
-    models = [copies(initial, u, i) for u in (False, True) for i in (False, True)]
+def replay(initial, train, valid, epochs, *, separate=False):
+    models = [copies(initial, u, q, y) for u, q, y in product((False, True), repeat=3) if separate or q == y]
     raw = np.array([m.predict_dataset(valid, clip=False) for m in models])
     if not np.isfinite(raw).all() or np.max(np.abs(raw - raw[-1])) > 1e-12:
         raise ValueError("unmatched initial predictions")
@@ -70,13 +93,19 @@ def replay(initial, train, valid, epochs):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--separate-items", action="store_true", help="split explicit and implicit item updates")
+    separate = parser.parse_args().separate_items
     split, _ = training_split("ml100k")
     config = json.loads(Path("configs/experiments/classic-confirmation.json").read_text())["cb"]
     trial = Trial(**config, sgd_order="user")
     with Path("docs/cluster-control-100k.csv").open() as f:
         expected = {(int(r["seed"]), int(r["epoch"])): r for r in csv.DictReader(f)}
     output = csv.writer(sys.stdout, lineterminator="\n")
-    output.writerow(["seed", "assignment", "epoch", "r00", "r01", "r10", "r11", "user", "item", "interaction"])
+    width = 3 if separate else 2
+    cells = [f"r{i:0{width}b}" for i in range(2**width)]
+    output.writerow(["seed", "assignment", "epoch", *cells, "user", "item", "implicit" if separate else "interaction"])
+    decompose = split_effects if separate else effects
     for seed in (1, 3, 7):
         template = replace(trial, epochs=0).model(split.train, seed)
         labels = template.user_clusters, template.item_clusters
@@ -90,10 +119,12 @@ def main():
                 n_user_clusters=trial.users,
                 n_item_clusters=trial.items,
             ).fit(split.train)
-            for epoch, scores in enumerate(replay(initial, split.train, split.validation, trial.epochs), 1):
+            for epoch, scores in enumerate(
+                replay(initial, split.train, split.validation, trial.epochs, separate=separate), 1
+            ):
                 if scores[-1] != float(expected[seed, epoch][name]):
                     raise ValueError("shared replay differs from the original trajectory")
-                output.writerow([seed, name, epoch, *scores, *effects(*scores)])
+                output.writerow([seed, name, epoch, *scores, *decompose(*scores)])
 
 
 if __name__ == "__main__":

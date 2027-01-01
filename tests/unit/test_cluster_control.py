@@ -50,7 +50,8 @@ def test_fixed_ablation_matches_ordinary_fits_and_zero_trajectory(order, monkeyp
 
 @pytest.mark.parametrize("share_users", [False, True])
 @pytest.mark.parametrize("share_items", [False, True])
-def test_private_rows_preserve_initial_scores_and_follow_their_own_gradient(share_users, share_items):
+@pytest.mark.parametrize("share_implicit", [False, True])
+def test_private_rows_preserve_initial_scores_and_follow_their_own_gradient(share_users, share_items, share_implicit):
     from copy import deepcopy
 
     from recsys_lab import _native
@@ -59,30 +60,33 @@ def test_private_rows_preserve_initial_scores_and_follow_their_own_gradient(shar
 
     initial, data = fixture_model(0.08, "float64", 8, 0.03)
     expected = initial.predict_dataset(data, clip=False)
-    model = copies(initial, share_users, share_items)
+    model = copies(initial, share_users, share_items, share_implicit)
+    labels = initial.item_clusters if share_implicit else np.arange(data.n_items)
     np.testing.assert_allclose(model.predict_dataset(data, clip=False), expected, atol=1e-12, rtol=0)
     if not share_users:
         np.testing.assert_array_equal(model.user_clusters, np.arange(data.n_users))
     if not share_items:
         np.testing.assert_array_equal(model.item_clusters, np.arange(data.n_items))
+    if not share_implicit:
         assert model.user_cluster_histories.clusters_for_user(0).tolist() == [0, 1, 2, 3]
         assert model.user_cluster_histories.counts_for_user(0).tolist() == [1, 1, 1, 1]
 
     # The first three distinct items share a label. Compare data derivatives
     # after removing the single shrinkage term for each touched parameter.
-    def implicit_gradient(state, row):
-        _, grad = loss_and_gradient(state, 0, 0, data.ratings[0])
+    def implicit_gradient(state, row, assignment):
+        _, grad = loss_and_gradient(state, 0, 0, data.ratings[0], implicit_labels=assignment)
         return grad["implicit_cluster_factors", row] - state.config.lambda_yC * state.implicit_cluster_factors[row]
 
-    group = implicit_gradient(initial, 0)
-    summed = sum(implicit_gradient(model, j) for j in range(1 if share_items else 3))
+    group = implicit_gradient(initial, 0, initial.item_clusters)
+    summed = sum(implicit_gradient(model, j, labels) for j in range(1 if share_implicit else 3))
     np.testing.assert_allclose(summed, group, atol=2e-12, rtol=0)
     reference = deepcopy(model)
-    args = np.array([0], dtype=np.int64), data.user_ids, data.item_ids, data.ratings
-    reference_epoch(reference, *args)
-    _native.block_epoch(model, *args)
-    for name in model._shapes():
-        np.testing.assert_allclose(getattr(model, name), getattr(reference, name), atol=2e-12, rtol=0)
+    for order in ([0], [1, 7, 3, 4, 5, 6, 2]):
+        args = np.array(order, dtype=np.int64), data.user_ids, data.item_ids, data.ratings
+        reference_epoch(reference, *args, implicit_labels=labels)
+        _native.block_epoch(model, *args)
+        for name in model._shapes():
+            np.testing.assert_allclose(getattr(model, name), getattr(reference, name), atol=2e-12, rtol=0)
     np.testing.assert_array_equal(initial.predict_dataset(data, clip=False), expected)
 
 
@@ -91,3 +95,18 @@ def test_marginal_sharing_effects_split_interaction_equally():
 
     # Main effects -0.02 and -0.03 with a joint offset of +0.01.
     np.testing.assert_allclose(effects(0.90, 0.87, 0.88, 0.86), [-0.015, -0.025, 0.01], atol=1e-14, rtol=0)
+
+
+def test_split_item_effects_match_the_four_ordered_paths():
+    from scripts.check_sharing import split_effects
+
+    rng = np.random.default_rng(815)
+    for cells in rng.normal(size=(20, 8)):
+        contributions = np.zeros(3)
+        for path in ((0, 1, 2), (0, 2, 1), (1, 2, 0), (2, 1, 0)):
+            index = 0
+            for axis in path:
+                new = index + (4 >> axis)
+                contributions[axis] += cells[new] - cells[index]
+                index = new
+        np.testing.assert_allclose(split_effects(*cells), contributions / 4, rtol=0, atol=1e-14)
