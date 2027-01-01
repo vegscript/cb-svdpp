@@ -582,6 +582,35 @@ Exercise equality, a late repeat and absent repeats separately.
 Check the frontier against exhaustive pairwise comparisons and
 verify the complete reporting path on both synthetic splits.
 
+At `abb60bf` the saved 13 curves from `9a6143b` reproduced every field
+of the original selection after excluding the new timing diagnostics.
+All 15 deadline choices and three quality choices were unchanged.
+The five seed-1 first-hit or censoring times matched direct scans.
+The table reports validation seconds to the chosen 60-second step.
+All longer deadlines picked those same steps.
+
+| 100K profile | Step | Seed 1 | Seed 3 | Seed 7 | Seed-1 RMSE |
+|---|---:|---:|---:|---:|---:|
+| Rating-order SVD++ | 12 | 13.855 | — | — | 0.908216 |
+| Grouped CB | 15 | 3.465 | 3.226 | 3.209 | 0.907585 |
+| Bayesian MF | 128 | 16.771 | 15.883 | 16.505 | 0.915043 |
+
+The two missing SVD++ timings are unknown because the deadline choice
+was outside the finalist list. Timings for grouped SVD++ cannot replace
+them. The Bayesian profile completed within 60 seconds on every seed
+but never reached the 0.910012 seed-1 target on its selection run.
+Its observed 16.771 seconds at termination count as a censored time.
+These are development checks on the laptop, separate from the earlier
+`74d7d4c` run. They establish neither repeatability at a tight deadline
+nor a winner on unseen ratings.
+
+The confirmation check used 5,000 synthetic ratings, three profiles
+and 30 fresh processes across two splits. Each report used 30,000
+paired draws. Independent calculations from the individual files
+reproduced the five-seed coordinates and exhaustive pairwise dominance
+recovered both reported frontiers. The synthetic runtime and memory
+measurements have no bearing on the ranking of the MovieLens models.
+
 ### Memory check for paired comparisons
 
 Load one residual vector per method and seed, reduce it to per-user
