@@ -119,6 +119,24 @@ separate thesis request does not establish permission for this project.
 is a synthetic expansion of 20M and would only support a load test.
 Neither dataset was downloaded.
 
+[Yambda-5B](https://huggingface.co/datasets/yandex/yambda) lists
+89,334,605 likes and 11,579,143 dislikes. The publisher marks the
+[release](https://huggingface.co/datasets/yandex/yambda/blob/4dcfdd370180347ac75f6ece07d76cac196e3da4/LICENSE)
+Apache 2.0. The [four flat feedback files](https://huggingface.co/datasets/yandex/yambda/tree/4dcfdd370180347ac75f6ece07d76cac196e3da4/flat/5b)
+including reversals total 1,114,771,813 bytes at this revision.
+The sum of 100,913,748 positive and negative actions counts events.
+It cannot establish the number of distinct rated pairs. Listens,
+unlikes and undislikes cannot be counted as additional ratings.
+The source describes binary music feedback. Any use would require
+a separate domain protocol, including how to handle repeated actions,
+reversals and ties in five-second timestamp bins. No Yambda data
+entered the MovieLens comparison.
+
+[KONECT's Yahoo Music listing](https://konect.unamur.be/networks/yahoo-song/)
+describes 256,804,235 ratings on a 0–100 scale. The listing gives a
+download and citations. We could not verify terms for the intended
+use from that page. No ratings were downloaded.
+
 ## Search and controls
 
 Start from the [previous profiles](../configs/experiments/classic-confirmation.json).
