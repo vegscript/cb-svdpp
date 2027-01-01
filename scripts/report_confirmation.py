@@ -2,14 +2,15 @@
 
 import argparse
 import json
+from math import isfinite
 from pathlib import Path
-from statistics import mean, stdev
+from statistics import mean, median, stdev
 
 import numpy as np
 from threadpoolctl import threadpool_limits
 
 from scripts.classic_study import fingerprint
-from scripts.compare_curves import BUDGETS
+from scripts.compare_curves import BUDGETS, frontier
 from scripts.confirm import SEEDS, SPLITS, committed_selection, error_metrics, load_split
 from scripts.paired_rmse import bootstrap_scores, contrasts
 from scripts.select_profiles import digest
@@ -40,6 +41,8 @@ def summarize(root, frozen, split_seed, test, *, draws=30000):
             run["freeze_sha256"] != freeze
             or (run["profile"], run["split"], run["seed"]) != (index, split_seed, seed)
             or run["test"] != expected
+            or not all(isfinite(run[k]) and run[k] > 0 for k in ("wall_s", "cpu_s"))
+            or not 0 < run["peak_rss_kib"] * 1024 <= 20_000_000_000
             or errors.shape != (len(test),)
             or errors.dtype != np.float64
             or fingerprint(errors) != run["errors_sha256"]
@@ -51,9 +54,18 @@ def summarize(root, frozen, split_seed, test, *, draws=30000):
 
     point, scores = bootstrap_scores(test.user_ids, range(len(profiles)), SEEDS, load, draws=draws)
     results = []
-    for group in records:
+    for index, group in enumerate(records):
         values = {k: [r["metrics"][k] for r in group] for k in group[0]["metrics"]}
-        results.append(dict(means={k: mean(v) for k, v in values.items()}, seed_sd=stdev(values["rmse"]), runs=group))
+        means = {k: mean(v) for k, v in values.items()}
+        cost = dict(
+            profile=index,
+            method=profiles[index]["method"],
+            rmse=means["rmse"],
+            wall_s=median(r["wall_s"] for r in group),
+            cpu_s=median(r["cpu_s"] for r in group),
+            peak_rss_kib=max(r["peak_rss_kib"] for r in group),
+        )
+        results.append(dict(means=means, seed_sd=stdev(values["rmse"]), cost=cost, runs=group))
 
     def compare(choices, primary=False):
         selected = {name: row["profile"] if row is not None else None for name, row in choices.items()}
@@ -66,14 +78,18 @@ def summarize(root, frozen, split_seed, test, *, draws=30000):
         return report
 
     primary = selection["context"]["dataset"] == "ml32m" and split_seed == SPLITS[0]
-    budgets = selection["deadlines"]
+    deadlines = {}
+    for limit in map(str, BUDGETS):
+        choices = {m: rows[limit] for m, rows in selection["deadlines"].items()}
+        deadlines[limit] = dict(validation=choices, **compare(choices))
     return dict(
         split=split_seed,
         freeze_sha256=freeze,
         draws=draws,
         profiles=results,
+        frontier=frontier([result["cost"] for result in results]),
         quality=compare(selection["quality"], primary),
-        deadlines={str(t): compare({m: rows[str(t)] for m, rows in budgets.items()}) for t in BUDGETS},
+        deadlines=deadlines,
     )
 
 

@@ -184,11 +184,21 @@ def test_common_draws_match_separate_families_and_reject_swapped_outputs(tmp_pat
                 test=[len(target), fingerprint(target.row_indices)],
                 errors_sha256=fingerprint(values),
                 metrics=confirm.error_metrics(values),
+                wall_s=[10, 5, 15, 2][i] + (50 if seed == 101 else 0),
+                cpu_s=seed / 10,
+                peak_rss_kib=100 + (20 if seed == 127 and i == 1 else 0),
             )
             np.save(path / "errors.npy", values)
             (path / "result.json").write_text(json.dumps(record))
     report = summarize(tmp_path, frozen, 2909, target, draws=131)
     assert report["quality"]["winner"] == "cb"
+    assert report["deadlines"]["60"]["validation"] == {m: rows["60"] for m, rows in budgets.items()}
+    # CB is fastest among the quality choices but has the highest one-run peak.
+    # SVD profile 0 dominates Bayesian MF.
+    assert [row["profile"] for row in report["frontier"]] == [3, 1, 0]
+    cost = report["profiles"][1]["cost"]
+    assert cost["wall_s"] == 5 and cost["cpu_s"] == 14.9 and cost["peak_rss_kib"] == 120
+    assert cost["rmse"] == report["profiles"][1]["means"]["rmse"]
     assert report["deadlines"]["60"]["profiles"]["bayes"] is None
     assert "winner" not in report["deadlines"]["600"]
     for row in [report["quality"], report["deadlines"]["60"]]:
@@ -198,6 +208,11 @@ def test_common_draws_match_separate_families_and_reject_swapped_outputs(tmp_pat
             pair = actual["first"], actual["second"]
             np.testing.assert_allclose(actual["interval"], expected[pair]["interval"], rtol=0, atol=1e-12)
             np.testing.assert_allclose(actual["per_seed"], expected[pair]["per_seed"], rtol=0, atol=1e-12)
+    for change in (dict(wall_s=-1), dict(cpu_s=float("nan")), dict(peak_rss_kib=20_000_000)):
+        (path / "result.json").write_text(json.dumps({**record, **change}))
+        with pytest.raises(ValueError, match="inconsistent replay"):
+            summarize(tmp_path, frozen, 2909, target, draws=4)
+    (path / "result.json").write_text(json.dumps(record))
     np.save(path / "errors.npy", values[::-1])
     with pytest.raises(ValueError, match="inconsistent replay"):
         summarize(tmp_path, frozen, 2909, target, draws=4)

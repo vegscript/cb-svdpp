@@ -122,19 +122,31 @@ def select(groups, registry):
             if point is None:
                 deadlines[method][str(seconds)] = None
                 continue
-            trial = replay_profile(runs[point["run"]], point["step"])
+            group = groups[point["run"]]
+            trial = replay_profile(group[0], point["step"])
+            # check_curve and finalist verified a contiguous, common step grid.
+            offset = point["step"] - group[0]["curve"][0]["step"]
+            repeats = []
+            for run in group[1:]:
+                wall = run["curve"][offset]["wall_s"]
+                repeats.append(dict(seed=run["seed"], wall_s=wall, on_time=wall <= seconds))
             deadlines[method][str(seconds)] = dict(
                 profile=store(method, trial),
                 candidate=point["run"],
                 step=point["step"],
                 wall_s=point["wall_s"],
                 rmse=point["rmse"],
+                repeats=repeats or None,
             )
     return dict(
         context={key: base[key] for key in MATCH},
         myfm="0.4.0",
         release_sha256=digest(release),
         curves_sha256=digest(groups),
+        time_to_target=dict(
+            rmse=summary["target"],
+            candidates=[dict(candidate=i, method=run["method"], **summary["times"][i]) for i, run in runs.items()],
+        ),
         profiles=profiles,
         quality=quality,
         deadlines=deadlines,

@@ -50,6 +50,31 @@ def test_select_once_and_share_identical_replays_across_deadlines():
     assert len({str(p) for p in result["profiles"]}) == len(result["profiles"])
 
 
+def test_deadline_repeats_keep_seed_one_step_and_distinguish_misses_from_unknowns():
+    groups, registry = panel()
+    sampler = groups[-1]
+    # The first eligible Gibbs draw is step 10. Only the second draw meets
+    # the target on seed 1. Later seeds have their own, earlier minima.
+    sampler[0]["curve"][1]["rmse"] = 0.9
+    for run in sampler[1:]:
+        run["curve"][0]["rmse"] = 0.1
+    sampler[2]["curve"][1]["wall_s"] = 60.001
+    result = select(groups, registry)
+    assert result["deadlines"]["svd"]["60"]["repeats"] is None
+    choice = result["deadlines"]["bayes"]["60"]
+    assert choice["step"] == 11
+    assert choice["repeats"] == [
+        dict(seed=3, wall_s=60, on_time=True),
+        dict(seed=7, wall_s=60.001, on_time=False),
+    ]
+    assert result["deadlines"]["bayes"]["600"]["repeats"][1]["on_time"]
+    assert result["time_to_target"]["rmse"] == 0.9
+    assert result["time_to_target"]["candidates"][-1] == dict(candidate=3, method="bayes", reached=True, seconds=60)
+    sampler[0]["curve"][1]["rmse"] = 0.91
+    miss = select(groups, registry)["time_to_target"]["candidates"][-1]
+    assert miss == dict(candidate=3, method="bayes", reached=False, seconds=91)
+
+
 def test_select_breaks_quality_ties_by_cpu_then_frozen_order():
     groups, registry = panel()
     other = deepcopy(groups[1])
