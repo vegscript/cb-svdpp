@@ -473,6 +473,46 @@ the selection record. The digest detects changes relative to that
 record. A partial list remains exploratory even if it has a clear
 leader. The report reads no rating arrays.
 
+### Refinement within the 1M allowance
+
+Continue the same ledger. Separate the initial records from subsequent
+planned fits at the first record with a plan digest. Require at least
+the reference curve of each family. Freeze the initial attempt sequence
+and its charges before adding a refinement plan. An incomplete first
+stage stays marked incomplete and any ranking remains exploratory.
+No 1M test access.
+
+For family m let C be all its initial charges, including failures.
+After refinement charges D, the next whole-second limit must be
+⌊(43,200,000,000 − C − D) / 1,000,000⌋ − 1. Replay earlier start limits
+with the original 21,600-second ceiling. Neither a retry nor a new stage
+resets a balance. Reuse each completed seed-1 curve exactly once.
+Order initial candidates by SVD++, CB-SVD++, Bayesian MF and then by
+family index. Append new seed-1 candidates in plan order. Require
+the same execution context, unchanged profiles for repeat seeds,
+and both seeds 3 and 7 for each finalist.
+
+Check the transition on disposable ledgers with interleaved first-stage
+families, failures on each side, changed plans and incomplete repeats.
+Compare the selected profiles to a separately assembled curve index
+and reconstruct each CPU limit independently. Check that the release
+calibration protocol for 10M and larger still works unchanged.
+
+After reviewing the initial report, save its `refinement` object as
+`allowance.json` in the same `artifacts/benchmarks/scale-1m-screen`
+directory. The digest covers the canonical JSON array of initial
+ledger entries. Keep the unmodified ledger files in place. Publish
+`plan.json` with only the additional fits in the same format as the
+[large-release plan](#charging-the-large-release-search). Use the
+original full trial definitions for repeats, including the original
+epoch or iteration count. Run `python -m scripts.screen next --root
+artifacts/benchmarks/scale-1m-screen` once per attempt. After the first
+planned attempt, `python -m scripts.screen report` shows cumulative
+charges and successful counts. Selection stays null while the plan
+is unfinished. Check `allowance.screen_complete` for each family
+before interpreting any development result. Do not issue a test
+confirmation from this report.
+
 ### Stopping a search attempt
 
 On Linux, a signal to the search driver alone can leave its training
