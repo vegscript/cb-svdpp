@@ -94,3 +94,18 @@ def test_draw_comparison_replays_both_validation_vectors(monkeypatch):
     monkeypatch.setattr(benchmark_blocks, "score_draw", lambda *args: raw + 1e-5)
     with pytest.raises(ValueError, match="draw comparison"):
         benchmark_blocks.draw_scoring("fixture")
+
+
+def test_synthetic_retention_uses_registered_width_and_checks_the_posterior(tmp_path, monkeypatch):
+    from scripts import benchmark_blocks
+
+    pytest.importorskip("myfm")
+    registry = tmp_path / "dimensions.json"
+    registry.write_text('{"small": {"arrays": {"counts": [50000, 13, 7]}}}')
+    monkeypatch.setattr(benchmark_blocks, "REGISTRY", registry)
+    run = benchmark_blocks.retention("small")
+    assert run["train_rows"] == 13 and run["queries"] == 4096
+    assert run["sweeps"] == 128 and run["max_error"] <= 1e-12
+    assert run["payload_bytes"] == 64 * 8 * (1 + 20 * 33)
+    peaks = run["peak_kib"]
+    assert 0 < peaks["burn"] <= peaks["last"] <= peaks["fit"] <= peaks["predict"]

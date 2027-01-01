@@ -284,6 +284,82 @@ def relation_blocks(dataset, *, sweeps=None):
     return dict(dataset=dataset, split_seed=seed, sweeps=sweeps, **result)
 
 
+def retention(dataset):
+    """Use only the registered dimensions. No MovieLens rows or quality estimates."""
+    from importlib.metadata import version
+
+    from recsys_lab.data.processed import RatingsData
+
+    _, users, items = json.loads(REGISTRY.read_text())[dataset]["arrays"]["counts"]
+
+    def synthetic(u, i):
+        return RatingsData(
+            user_ids=u,
+            item_ids=i,
+            ratings=(1 + np.arange(len(u)) % 5).astype(np.float32),
+            n_users=users,
+            n_items=items,
+            name="synthetic",
+            rating_min=1,
+            rating_max=5,
+            source_manifest_path=REGISTRY,
+        )
+
+    rows = np.arange(max(users, items), dtype=np.int32)
+    train = synthetic(rows % users, rows % items)
+    features = design(train)
+    rng = np.random.default_rng(619)
+    queries = design(synthetic(*(rng.integers(n, size=4096, dtype=np.int32) for n in (users, items))))
+    trial = BayesianTrial()
+    model = trial.model(1)
+    burn = trial.iterations - trial.retained
+    total = np.zeros(queries.shape[0])
+    peaks = {}
+    seen = 0
+
+    def peak(label):
+        peaks[label] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+
+    def observe(index, draw, hyper, history):
+        nonlocal seen
+        if index != seen:
+            raise ValueError("unexpected draw order")
+        seen += 1
+        if seen == burn:
+            peak("burn")
+        if seen > burn:
+            total[:] += draw.predict_score(queries, [])
+        if seen == trial.iterations:
+            peak("last")
+        return False, None
+
+    trial.fit(model, train, features, callback=observe)
+    peak("fit")
+    if seen != trial.iterations:
+        raise ValueError("incomplete chain")
+    raw = model.predict(queries)
+    repeat = model.predict(queries)
+    peak("predict")
+    error = float(np.max(np.abs(raw - total / trial.retained)))
+    if not np.isfinite(error) or error > 1e-12 or not np.array_equal(raw, repeat):
+        raise ValueError("inconsistent stored prediction")
+    return dict(
+        synthetic_width=dataset,
+        users=users,
+        items=items,
+        train_rows=len(rows),
+        queries=len(raw),
+        myfm=version("myfm"),
+        sweeps=seen,
+        retained=trial.retained,
+        rank=trial.rank,
+        payload_bytes=8 * trial.retained * (1 + (users + items) * (1 + trial.rank)),
+        peak_kib=peaks,
+        max_error=error,
+        prediction_hash=fingerprint(raw),
+    )
+
+
 def main():
     if subprocess.check_output(["git", "status", "--porcelain"]):
         raise SystemExit("use a clean checkout")
@@ -293,6 +369,7 @@ def main():
     for flag in ("--grouping", "--contexts", "--scoring", "--design", "--parallel"):
         modes.add_argument(flag, choices=["ml1m", "ml20m", "ml32m"])
     modes.add_argument("--draw", choices=["ml100k", "ml1m", "ml20m", "ml32m"])
+    modes.add_argument("--retention", choices=["ml20m", "ml32m"], help="synthetic stored-draw capacity check")
     modes.add_argument("--relations", choices=["ml100k", "ml1m"])
     parser.add_argument("--sweeps", type=int, choices=[1, 8], help="override sweep count for --relations")
     options = parser.parse_args()
@@ -305,6 +382,8 @@ def main():
         results = [("parallel", validation_kernel(options.parallel, workers=len(cpus)))]
     elif len(cpus) != 1:
         parser.error("pin one CPU for serial measurements")
+    elif options.retention:
+        results = [("retention", retention(options.retention))]
     elif options.draw:
         results = [("draw", draw_scoring(options.draw))]
     elif options.relations:
