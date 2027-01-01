@@ -646,6 +646,40 @@ rank and lag calculations (absolute 1e−12, relative 1e−11). Preserve
 every previous choice and check that later draws cannot affect an
 earlier step. No new fits or test access enter this comparison.
 
+At `4757f2f`, the [short](#selecting-profiles-for-a-locked-replay),
+[medium](math/streaming-bayes.md#observations-on-movielens-100k) and
+[long](math/streaming-bayes.md#burn-in-and-length-observations) 100K
+validation traces gave the following results. The 64-draw minimum
+was also its final step. Δ is the signed average change from ⌊K/2⌋
+to K across the three training seeds. R-hat and bulk ESS below are
+for individual-draw RMSE. The pass column uses both traces and Δ.
+
+| Burn-in | Step | K | Selection | RMSE on seeds 3 and 7 | Δ | R-hat | Bulk ESS | Pass |
+|---:|---:|---:|---|---:|---:|---:|---:|:---:|
+| 64 | 128 | 64 | Minimum and last | 0.916187 | −0.005997 | 1.3764 | 6.6 | No |
+| 64 | 314 | 250 | Minimum | 0.909457 | −0.003005 | 1.0326 | 47.0 | No |
+| 64 | 320 | 256 | Last | 0.909364 | −0.003013 | 1.0301 | 50.8 | No |
+| 128 | 676 | 548 | Minimum | 0.907042 | −0.002477 | 1.0246 | 251.5 | No |
+| 128 | 1152 | 1024 | Last | 0.905994 | −0.000655 | 1.0021 | 553.6 | Yes |
+
+For the longest run, moving from 548 to 1,024 retained draws increased
+seed-1 RMSE by 0.000517 but reduced RMSE on seeds 3 and 7 by 0.000851
+and 0.001244 respectively. Cumulative CPU time through the later
+checkpoint was 1.70–1.77 times the earlier cost across the three
+runs. The final pass cannot establish stability at the selected
+minimum. Keep the earlier choice and flag it for review before a
+larger search. These nested prefixes share draws and validation rows.
+
+Sorted insertion ranks, an independent inverse normal function and
+direct lag products reproduced all 40 diagnostic values within the
+specified tolerances. The archived 13-run selection matched the prior
+output exactly after removing `gibbs_checks`. The selection and the
+per-split reports carry the same primary-validation diagnostics,
+including when a reported split is the replication. A separate
+5,000-rating synthetic workflow verified this for steps 125 and 128
+after the Git freeze, 15 fits on each split and 30,000 draws per
+report. Both reports preserved both failed checks.
+
 ### Repeating the timing assessment
 
 Freeze the seed-1 choices before test scoring. For each chosen deadline
