@@ -592,3 +592,31 @@ took 11.354 s. These single observations do not compare optimizers
 at equal accuracy. Unlike the [Gibbs scenario](streaming-bayes.md#observations-by-rank),
 these totals include process startup and scoring. Neither scenario
 sets the actual release budget.
+
+## 1M validation replay for grouped order
+
+Check the three-epoch cost projection against a longer trajectory
+without changing the screening list. Use MovieLens 1M split 1103,
+seed 1, the [original profiles](../../configs/experiments/classic-confirmation.json)
+and 18 epochs each. Only change the SGD order to user blocks. Score
+validation after every epoch. Compare against the two archived
+[refinement runs](../classic-development.md#refinement-budget)
+at `f521fbc`, with the same settings and shuffled individual ratings.
+Require matching data, ordered training and validation rows and
+hyperparameters. Require exact agreement of the first three errors
+of each arm with its short probe. For grouped runs also require
+identical assignment hashes between the short and long fits.
+
+Report user minus rating RMSE at the original stops (14 for SVD++,
+18 for CB), both at 18, and each first minimum through 18. An
+increase above 0.003 at the original stop fails the previous
+single-seed guard. A smaller increase cannot establish the three-seed
+criterion. These are exploratory checks of an optimizer on reused
+validation rows. The historical comparison spans revisions and has
+no timing interpretation. Do not select a profile or open test data.
+
+For each grouped trajectory predict the CPU charge of 18 epochs
+from the short probe alone, including setup and launch. Compute
+(predicted − observed) / observed. Flag an absolute discrepancy
+above 20% as a poor planning estimate for that case. Two fixed
+profiles cannot validate extrapolation across all ranks or hosts.
