@@ -592,6 +592,9 @@ for `--overrides`. The driver rejects missing or repeated seeds,
 incomplete traces and changes of profile, split, binary or revision
 within the triplet. Keep the hardware fixed separately.
 
+The [1M grouped SGD check](math/implicit-blocks.md#extending-the-grouped-1m-trajectories)
+compares fixed stops with epoch 18 on two repeat seeds.
+
 #### 100K procedure check
 
 Use grouped SVD++ and CB with the original 14- and 18-epoch profiles

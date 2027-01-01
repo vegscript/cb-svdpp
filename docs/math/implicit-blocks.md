@@ -680,3 +680,127 @@ per seed before averaging over seeds. Use percentile endpoints at
 These describe user variation conditional on the fitted models.
 The validation users were reused for selection. This is a stopping
 diagnostic only, outside the formal search and with the test closed.
+
+### What changed after epoch 18?
+
+**Only SVD++ improved consistently against the 18-epoch reference.**
+Its selected stop was earlier. Extending CB to epoch 23 helped on
+seed 3 and hurt on seed 7. Both methods reproduced their previous
+18 seed-1 errors and assignment hashes exactly. Neither seed-1
+minimum was at a boundary.
+
+| Method | Stop from seed 1 | Seed 1 RMSE | Seed 3 at stop | Seed 7 at stop | Repeat mean | Mean CPU s |
+|---|---:|---:|---:|---:|---:|---:|
+| SVD++ | 13 | 0.838266 | 0.839017 | 0.838713 | 0.838865 | 8.45 |
+| CB | 23 | 0.836844 | 0.837380 | 0.837880 | 0.837630 | 27.87 |
+
+CPU times average seeds 3 and 7 on U300 CPU 1, including setup
+and validation. At epoch 18 they were 11.66 s and 24.55 s.
+Stopping at 13 saved 27.6% for SVD++. Training CB to 23 cost
+13.5% more. These are observed costs within the same trajectories.
+They exclude process launch and data loading.
+
+| Epoch | SVD++ mean RMSE | CB mean RMSE | CB − SVD++ |
+|---|---:|---:|---:|
+| 13 | 0.838865 | 0.841250 | +0.002385 |
+| 18 | 0.840006 | 0.837429 | −0.002577 |
+| 23 | 0.845752 | 0.837630 | −0.008122 |
+| 36 | 0.858206 | 0.845192 | −0.013014 |
+
+The ranking at equal epoch counts reversed between 13 and 18.
+At 36 both models had deteriorated. In both repeats SVD++ reached
+its own minimum at 15 and CB at 20. Relative to those retrospective
+minima, fixed stopping added 0.000700 and 0.000421 RMSE for SVD++
+and 0.000024 and 0.001303 for CB, in seed order. Those observations
+do not qualify epochs 15 or 20 for a new comparison on these rows.
+
+### Paired differences on the two repeat seeds
+
+Negative values favor the first profile. The number after each
+method is its epoch. Each draw uses 5,960 users sampled with
+replacement from the 100,020 validation ratings grouped by user.
+
+| Contrast | Seed 3 | Seed 7 | Mean | Adjusted interval |
+|---|---:|---:|---:|---:|
+| CB 23 − SVD++ 13 | −0.001638 | −0.000833 | −0.001235 | [−0.002317, −0.000149] |
+| CB 23 − CB 18 | −0.000259 | +0.000661 | +0.000201 | [−0.000715, +0.001110] |
+| CB 23 − SVD++ 18 | −0.003009 | −0.001742 | −0.002376 | [−0.003210, −0.001550] |
+| SVD++ 13 − CB 18 | +0.001379 | +0.001494 | +0.001436 | [+0.000656, +0.002210] |
+| SVD++ 13 − SVD++ 18 | −0.001372 | −0.000910 | −0.001141 | [−0.002224, −0.000043] |
+| CB 18 − SVD++ 18 | −0.002751 | −0.002403 | −0.002577 | [−0.003323, −0.001831] |
+
+The paired sample SD against epoch 18 was 0.000327 for SVD++
+and 0.000650 for CB. The interval for CB 23 minus SVD++ 13
+includes differences smaller in magnitude than the study margin
+of 0.001. Spending more on CB also changes the cost comparison.
+Leave the screening profiles unchanged.
+
+Four fresh fits reproduced every validation error through the later
+checkpoint and both assignment hashes per fit. As a numerical check,
+sort rows by user, sum squared residuals in contiguous groups and
+index those sums directly with each bootstrap sample. Across all
+30,000 draws this reproduced the multiplicity-based calculation of
+all six contrasts and interval endpoints to within 1.5 × 10⁻¹⁵.
+
+### Reproduction
+
+Use revision `f71624b` and one CPU. Run each combination in its
+own process. The [216 checkpoints](../sgd-stopping-1m.csv) include
+cumulative CPU and wall seconds from model construction through
+validation, with validation CPU also shown separately.
+
+```sh
+set -e
+out=artifacts/benchmarks/sgd-stopping-1m
+mkdir -p "$out"
+for seed in 1 3 7; do
+    methods="svd cb"
+    if [ "$seed" = 3 ]; then methods="cb svd"; fi
+    for method in $methods; do
+        python -m scripts.profile_models ml1m "$method" --curve --seed "$seed" \
+            --overrides '{"epochs":36,"sgd_order":"user"}' > "$out/$method-$seed.json"
+    done
+done
+```
+
+To reconstruct the intervals from the six reports, fit the two
+repeat seeds through the later of the two checkpoints. Capture
+clipped validation residuals at the end of each requested epoch.
+
+```python
+import json
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+from threadpoolctl import threadpool_limits
+
+from scripts.benchmark_blocks import training_split
+from scripts.classic_study import Trial
+from scripts.compare_curves import finalist
+from scripts.paired_rmse import rmse_contrasts
+
+out = Path("artifacts/benchmarks/sgd-stopping-1m")
+split, _ = training_split("ml1m")
+train, valid = split.train, split.validation
+errors = {key: [] for key in ("cb_fixed", "svd_fixed", "cb_18", "svd_18")}
+with threadpool_limits(limits=1):
+    for method in ("svd", "cb"):
+        runs = [json.loads((out / f"{method}-{s}.json").read_text()) for s in (1, 3, 7)]
+        t = finalist(runs)["step"]
+        for run in runs[1:]:
+            trial = replace(Trial(**run["trial"]), epochs=max(t, 18))
+            model = trial.model(train, run["seed"])
+
+            def capture(step, error):
+                assert error == run["curve"][step - 1]["rmse"]
+                if step in (t, 18):
+                    pred = model._score(valid.user_ids, valid.item_ids, clip=True)
+                    if step == t:
+                        errors[method + "_fixed"].append(pred - valid.ratings)
+                    if step == 18:
+                        errors[method + "_18"].append(pred - valid.ratings)
+
+            model.fit(train, validation=valid, on_validation=capture)
+    print(rmse_contrasts(valid.user_ids, {k: np.stack(v) for k, v in errors.items()}))
+```
