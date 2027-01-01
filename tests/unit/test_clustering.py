@@ -123,3 +123,66 @@ def test_reject_invalid_cluster_histories_before_indexing():
     for ptr, item, label in [([0, 2, 1], 0, 0), ([0, 1], -1, 0), ([0, 1], 1, 0), ([0, 1], 0, 1)]:
         with pytest.raises(ValueError):
             _native.cluster_counts(np.array(ptr, np.int64), np.array([item], np.int32), np.array([label], np.int32), 1)
+
+
+@pytest.mark.parametrize("seed", [3, 7])
+def test_study_skips_induction_diagnostics_without_changing_training(monkeypatch, seed):
+    from recsys_lab.clustering import latent_kmeans
+    from recsys_lab.models.cb_svdpp import CBSVDppRecommender
+    from scripts.classic_study import Trial
+
+    data = _toy_data()
+    rows = np.array([4, 3, 0, 2, 4, 1, 5])  # Repeated pair, cold user.
+    validation = data.subset(np.array([6, 7]), name="validation")
+    full = induce_train_only_clusters(
+        data.subset(rows, name="full"),
+        induction_config=BiasedMFConfig(
+            latent_dim=4,
+            epochs=2,
+            seed=seed,
+            learning_rate=0.0075,
+            lambda_b=0.025,
+            lambda_p=0.025,
+            lambda_q=0.025,
+            training_backend="numba",
+        ),
+        n_user_clusters=2,
+        n_item_clusters=3,
+        algorithm="kmeans",
+        kmeans_n_init=1,
+    )
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("unnecessary per-rating diagnostics")
+
+    monkeypatch.setattr(latent_kmeans.BiasedMFRecommender, "predict_dataset", unexpected)
+    monkeypatch.setattr(latent_kmeans, "_compute_r_star", unexpected)
+    train = data.subset(rows, name="train")
+    trial = Trial(
+        users=2,
+        items=3,
+        induction_rank=4,
+        induction_epochs=2,
+        restarts=1,
+        epochs=2,
+        sgd_order="user",
+        rank=8,
+        alpha=0.08,
+    )
+    model = trial.model(train, seed)
+    assert train._materialized_user_ids is train._materialized_item_ids is train._materialized_ratings is None
+    reference = CBSVDppRecommender(
+        model.config,
+        user_clusters=full.user_clusters,
+        item_clusters=full.item_clusters,
+        n_user_clusters=2,
+        n_item_clusters=3,
+    )
+    for fit in (model, reference):
+        fit.fit(train, validation=validation)
+    for name in ("user_clusters", "item_clusters", *model._shapes()):
+        assert getattr(model, name).tobytes() == getattr(reference, name).tobytes()
+    assert (
+        model.predict_dataset(validation, clip=False).tobytes()
+        == reference.predict_dataset(validation, clip=False).tobytes()
+    )

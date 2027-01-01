@@ -15,7 +15,7 @@ import psutil
 from threadpoolctl import threadpool_limits
 
 from recsys_lab import _native
-from recsys_lab.clustering.latent_kmeans import induce_train_only_clusters
+from recsys_lab.clustering.latent_kmeans import fit_latent_kmeans
 from recsys_lab.data.processed import load_ratings_data_from_manifest
 from recsys_lab.data.splitters import random_split_with_train_coverage
 from recsys_lab.metrics import mae, rmse
@@ -81,18 +81,17 @@ class Trial:
             lambda_q=0.025,
             training_backend="numba",
         )
-        clusters = induce_train_only_clusters(
+        _, users, items = fit_latent_kmeans(
             train,
             induction_config=induction,
             n_user_clusters=self.users,
             n_item_clusters=self.items,
-            algorithm="kmeans",
             kmeans_n_init=self.restarts,
         )
         return CBSVDppRecommender(
             cfg,
-            user_clusters=clusters.user_clusters,
-            item_clusters=clusters.item_clusters,
+            user_clusters=users.labels_,
+            item_clusters=items.labels_,
             n_user_clusters=self.users,
             n_item_clusters=self.items,
         )

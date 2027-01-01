@@ -60,17 +60,15 @@ def _compute_r_star(
     return means.astype(np.dtype(dtype), copy=False), counts.astype(np.int32, copy=False)
 
 
-def induce_train_only_clusters(
+def fit_latent_kmeans(
     data: RatingsData,
     *,
     induction_config: BiasedMFConfig,
     n_user_clusters: int,
     n_item_clusters: int,
-    algorithm: str,
     kmeans_n_init: int,
-) -> ClusterArtifacts:
-    if algorithm != "kmeans":
-        raise ValueError("only clustering.algorithm='kmeans' is currently supported")
+) -> tuple[BiasedMFRecommender, KMeans, KMeans]:
+    """Fit the three estimators without materializing per-rating diagnostics."""
     if kmeans_n_init <= 0:
         raise ValueError("kmeans_n_init must be positive")
 
@@ -89,27 +87,37 @@ def induce_train_only_clusters(
     if induction_model.user_factors is None or induction_model.item_factors is None:
         raise RuntimeError("biased_mf induction model did not initialize latent factors")
 
-    induction_predictions = induction_model.predict_dataset(data)
-    induction_train_rmse = rmse(data.ratings, induction_predictions)
+    def fit(factors: np.ndarray, clusters: int) -> KMeans:
+        return KMeans(n_clusters=clusters, n_init=kmeans_n_init, random_state=induction_config.seed).fit(
+            factors.astype(np.float64, copy=False)
+        )
 
-    user_kmeans = KMeans(
-        n_clusters=n_user_clusters,
-        n_init=kmeans_n_init,
-        random_state=induction_config.seed,
-    )
-    item_kmeans = KMeans(
-        n_clusters=n_item_clusters,
-        n_init=kmeans_n_init,
-        random_state=induction_config.seed,
-    )
+    users = fit(induction_model.user_factors, n_user_clusters)
+    items = fit(induction_model.item_factors, n_item_clusters)
+    return induction_model, users, items
 
-    user_clusters = user_kmeans.fit_predict(induction_model.user_factors.astype(np.float64, copy=False)).astype(
-        np.int32, copy=False
-    )
-    item_clusters = item_kmeans.fit_predict(induction_model.item_factors.astype(np.float64, copy=False)).astype(
-        np.int32, copy=False
-    )
 
+def induce_train_only_clusters(
+    data: RatingsData,
+    *,
+    induction_config: BiasedMFConfig,
+    n_user_clusters: int,
+    n_item_clusters: int,
+    algorithm: str,
+    kmeans_n_init: int,
+) -> ClusterArtifacts:
+    if algorithm != "kmeans":
+        raise ValueError("only clustering.algorithm='kmeans' is currently supported")
+    induction_model, user_kmeans, item_kmeans = fit_latent_kmeans(
+        data,
+        induction_config=induction_config,
+        n_user_clusters=n_user_clusters,
+        n_item_clusters=n_item_clusters,
+        kmeans_n_init=kmeans_n_init,
+    )
+    user_clusters = user_kmeans.labels_.astype(np.int32, copy=False)
+    item_clusters = item_kmeans.labels_.astype(np.int32, copy=False)
+    induction_train_rmse = rmse(data.ratings, induction_model.predict_dataset(data))
     user_cluster_sizes = np.bincount(user_clusters, minlength=n_user_clusters).astype(
         np.int32,
         copy=False,
