@@ -94,48 +94,11 @@ Konstan (2015), [The MovieLens Datasets: History and Context](https://doi.org/10
 
 ### Additional release near 100M
 
-No additional release is admitted yet. The [Goodreads source](https://cseweb.ucsd.edu/~jmcauley/datasets/goodreads.html)
-reports 104,551,549 ratings and restricts use to academic work.
-The [Letterboxd compilation](https://huggingface.co/datasets/titouann/letterboxd-140M-movies-ratings-2026#terms-of-use)
-reports 145,446,611 ratings. Its publisher flags restrictions on collection
-and redistribution and limits the license to its own contribution.
-Neither source was downloaded. Eligibility must be established before
-running a study on either. Concatenating overlapping MovieLens releases
-would duplicate observations and cannot supply an independent 100M test.
-
-The [2014 Amazon release](https://mcauleylab.ucsd.edu/public_datasets/data/amazon/datasets.html)
-reports 142.8 million raw reviews but 82.68 million after removing
-duplicate items. Large files require a request. The [2018 release](https://cseweb.ucsd.edu/~jmcauley/datasets/amazon_v2/index.html)
-offers a ratings-only file for 233.1 million reviews. The release page
-did not establish permission for the intended public project. Neither
-release was downloaded or used.
-
-The [2023 Amazon release](https://amazon-reviews-2023.github.io/main.html)
-also contains explicit ratings. In the [publisher's response on
-licensing](https://huggingface.co/datasets/McAuley-Lab/Amazon-Reviews-2023/discussions/1)
-the lab says it cannot grant a dataset license. Its response to a
-separate thesis request does not establish permission for this project.
-[MovieLens 1B](https://grouplens.org/datasets/movielens/movielens-1b/)
-is a synthetic expansion of 20M and would only support a load test.
-Neither dataset was downloaded.
-
-[Yambda-5B](https://huggingface.co/datasets/yandex/yambda) lists
-89,334,605 likes and 11,579,143 dislikes. The publisher marks the
-[release](https://huggingface.co/datasets/yandex/yambda/blob/4dcfdd370180347ac75f6ece07d76cac196e3da4/LICENSE)
-Apache 2.0. The [four flat feedback files](https://huggingface.co/datasets/yandex/yambda/tree/4dcfdd370180347ac75f6ece07d76cac196e3da4/flat/5b)
-including reversals total 1,114,771,813 bytes at this revision.
-The sum of 100,913,748 positive and negative actions counts events.
-It cannot establish the number of distinct rated pairs. Listens,
-unlikes and undislikes cannot be counted as additional ratings.
-The source describes binary music feedback. Any use would require
-a separate domain protocol, including how to handle repeated actions,
-reversals and ties in five-second timestamp bins. No Yambda data
-entered the MovieLens comparison.
-
-[KONECT's Yahoo Music listing](https://konect.unamur.be/networks/yahoo-song/)
-describes 256,804,235 ratings on a 0–100 scale. The listing gives a
-download and citations. We could not verify terms for the intended
-use from that page. No ratings were downloaded.
+No additional release has qualified. The [source review](scale-sources.md)
+distinguishes explicit scores from events and aggregates, documents
+access restrictions and estimates the number of T-ECD review rows
+from a stratified sample of Parquet metadata. Report capacity tests
+separately. Never pool overlapping MovieLens releases to reach 100M.
 
 ## Search and controls
 
