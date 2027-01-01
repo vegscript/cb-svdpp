@@ -196,6 +196,10 @@ the cost of assembling user vectors before scoring. The
 [Bayesian input and sampler checks](math/streaming-bayes.md#sparse-input-capacity)
 separate sparse matrix construction, a single Gibbs sweep and the cost
 of retaining complete chains.
+The [stored reference checks](math/streaming-bayes.md#stored-reference-capacity-at-full-feature-width)
+measure all 64 retained draws at the registered feature dimensions on
+synthetic rows and give allocation limits for the real training splits.
+The full reference still needs its own peak measurement.
 
 Keep a scalar reference. For exact optimizations compare parameter and
 prediction hashes at matched boundaries. For changed arithmetic freeze

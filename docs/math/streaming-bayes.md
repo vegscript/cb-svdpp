@@ -658,3 +658,63 @@ at least 300 MB below the process allocation. This is a conservative
 admission heuristic, not a memory guarantee. The row counts and
 access patterns are synthetic. Neither training time nor accuracy
 transfers, and the full reference fit remains unverified.
+
+### Full-width observations
+
+Run `python -m scripts.benchmark_blocks --retention ml20m` and, subject
+to the admission check, repeat with `ml32m`. At `6cfee18` the 20M peak
+scaled to 5.292 GB, leaving 0.708 GB under the local ceiling. The
+following values are cumulative process high-water marks in decimal
+GB on U300 CPU 1, myFM 0.4.0. The payload column is calculated.
+
+| Dimensions | Synthetic rows | 64 draws | End of burn-in | Last callback | Fit returned | Predictions complete |
+|---|---:|---:|---:|---:|---:|---:|
+| 20M | 138,493 | 2.792 | 0.333 | 3.064 | 3.064 | 3.064 |
+| 32M | 200,948 | 4.822 | 0.379 | 5.177 | 5.177 | 5.177 |
+
+Both runs completed 128 ordered callbacks with no swap. On each set
+of 4,096 queries the maximum absolute difference was zero. Both repeat
+predictions were identical. Returning and querying the predictor did
+not raise the recorded peak. This observation cannot exclude temporary
+allocations below the existing high-water mark. The synthetic training
+sets contain less than 1% of the respective real training row counts.
+
+### Storage limits for the real training rows
+
+For the registered primary split, the stored CSR driver keeps the
+following arrays live while myFM samples. The int64 training indices
+use 8n bytes. The cached float32 training ratings and myFM's float64
+response use 4n and 8n bytes. Add 28n + 4 for the caller's CSR. At
+rank k the counted allocation for S retained draws is therefore
+
+    A = 48n + 4 + 8S [1 + (k + 1)(U + I)].
+
+The largest S allowed by these terms alone is the floor of
+(20,000,000,000 − 48n − 4) divided by the per-draw bytes. The table
+gives upper limits on how many draws can fit. It excludes the current
+chain state, working memory, validation, interpreter and other project
+processes. It cannot certify any of the listed counts as safe.
+
+| Rank | 20M maximum S | 32M maximum S | 20M A at S=64 (GB) | 32M A at S=64 (GB) |
+|---:|---:|---:|---:|---:|
+| 32 | 440 | 249 | 3.560 | 6.051 |
+| 64 | 223 | 126 | 6.267 | 10.726 |
+| 96 | 149 | 84 | 8.974 | 15.402 |
+| 128 | 112 | 63 | 11.682 | 20.078 |
+| 192 | 75 | 42 | 17.096 | 29.429 |
+| 256 | 56 | 31 | 22.511 | 38.780 |
+
+On split 1103 of 100K, two rank-32 Gibbs callbacks verified that the
+six arrays were live and disjoint. Check the three CSR buffers, row
+indices, training ratings and a weak reference to the output of
+myFM 0.4.0's `_process_y` using pairwise `np.shares_memory`. Their
+combined size was 3,840,964 bytes for 80,020 rows. Direct enumeration
+of feasible integer S reproduced every floor above.
+
+At rank 128 on 32M, even these terms alone exceed 20 GB by
+77,790,484 bytes for 64 stored draws. Keep the streamed path for
+selection and fixed-target confirmation. It avoids keeping the entire
+posterior but still needs a measured workspace check. The original
+rank-32, 64-draw reference is below this arithmetic cutoff. Only a
+full monitored fit can establish its actual peak. Do not add peaks
+from separate one-sweep and synthetic runs.
