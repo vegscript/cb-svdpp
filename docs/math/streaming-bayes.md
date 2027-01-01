@@ -807,3 +807,53 @@ sensitivity calculations, neither statistical bounds nor predictions
 for the workstation. Setup outside the fit, validation, teardown and
 retries remain unpriced. Keep the screen, encoding and budget unchanged.
 No test scoring or model selection. No timing superiority claim.
+
+### Observations by rank
+
+On revision `0e2d71d`, use `python -m scripts.check_relations --screen-ranks`
+on one pinned CPU. The [intervals](../gibbs-rank-cost.csv) are in
+nanoseconds. Each row for an encoding repeats the same workload
+counts and numerical comparison. Count the workload only once.
+
+| Rank | F | T | S | CSR A (s) | CSR later (s) | Blocks A (s) | Blocks later (s) |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 32 | 10 | 3328 | 2624 | 4.271 | 3.349 | 2.793 | 1.904 |
+| 64 | 1 | 320 | 256 | 7.770 | 6.377 | 4.996 | 3.591 |
+| 96 | 1 | 320 | 256 | 13.392 | 10.553 | 8.286 | 6.024 |
+| 128 | 1 | 320 | 256 | 15.143 | 12.685 | 9.724 | 7.156 |
+| 192 | 1 | 320 | 256 | 22.214 | 18.949 | 14.525 | 10.090 |
+| 256 | 1 | 320 | 256 | 30.885 | 25.034 | 17.267 | 12.401 |
+
+Across the 18 paired draws on U300 CPU 1, all 1,800,360 raw validation
+predictions per encoding agreed within 1.16e−14. Maximum absolute
+parameter, retained-mean and scorer differences were 3.34e−15,
+8.89e−15 and 2.76e−14 or less. All 12 clipped prefix RMSE differences
+were zero. The service used 408.384 CPU seconds, including the checks,
+with a reported 537.3 MiB peak and no swap.
+
+The [frozen screen](../../configs/experiments/scale-1m-screen.json)
+contains 15 Gibbs fits, 4,928 sweeps and 3,904 retained draws. The
+first stage allows 4.383 CPU seconds per sweep on average including
+all other costs. Applying the formula to each rank gives 34,721.21
+CPU seconds (9.64 h) for CSR and 18,926.72 (5.26 h) for blocks.
+Using the smaller or larger later interval gives 9.51–9.78 h and
+5.11–5.40 h respectively. Independent totals obtained by expanding
+every fit and by aggregating the driver profiles by rank agree.
+
+In the central CSR scenario the first 13 profiles consume 20,638 s.
+The next rank-192 fit alone would require another 6,067 s. For blocks
+the unpriced work would have 2,673 s left across all 15 fits. Neither
+calculation establishes feasibility. The first two later intervals
+can differ from long-run costs. The rank-32 one- and eight-sweep
+benchmarks above were recorded under different load and include
+other work. Check sustained costs on the intended host before
+committing the search allocation. Keep CSR as the reference.
+
+For SVD++ the 20 fits include 46 rating-order and 576 grouped epochs,
+for 497,720,046 rating updates. For CB the 31 fits include 50 and
+928 epochs respectively, for 782,588,754 rating updates plus induction.
+Using the [training history counts](implicit-blocks.md) gives
+11,924,622,090 and 13,203,134,454 individual history visits for one
+traversal direction. The six-hour limit gives 34.73 and 22.09 CPU
+seconds per epoch, respectively, averaged over all work. These are
+break-even rates. Timing the two orders separately remains necessary.
