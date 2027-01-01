@@ -286,3 +286,29 @@ evidence of a consistent benefit from the learned assignment for Y.
 Every arm still uses implicit feedback. This comparison cannot tell
 us what would happen if we removed it or changed α. The percentages
 refer only to this validation gap at fixed settings on one 100K split.
+
+## Do the assignment contrasts transfer to MovieLens 1M?
+
+Repeat the [matched controls](#matched-controls) on 1M split 1103
+using the same rank 96, α = 0.08, user order and seeds 1, 3 and 7.
+Retain epoch 18 as the primary endpoint for comparison with 100K.
+Run all arms through 23 and report epochs 13 and 23 separately.
+These secondary checkpoints come from the earlier [stopping
+check](implicit-blocks.md#extending-the-grouped-1m-trajectories).
+Neither comparison selects a profile. Use the same epoch for all
+arms within a contrast.
+
+Require the learned and zero curves to reproduce all 23 corresponding
+values per seed in the [1M traces](../sgd-stopping-1m.csv) exactly.
+Require the earlier zero-weight state and prediction checks and four
+distinct assignment hashes on each side per seed. Report the mean
+and sample SD over seeds of each paired difference. Count directional
+replication at epoch 18 only if learned RMSE is below the mean
+permuted RMSE for **each** seed. Also count individual comparisons
+without treating the nine permutations as independent experiments.
+
+For learned, mean permuted and zero RMSE L, P and Z, decompose
+L − Z = (L − P) + (P − Z) within each seed. Check closure within
+1e−14. Only L − P holds the factor weights and group counts fixed.
+Report P − Z to show how much of the fixed-epoch gap persists with
+shuffled labels. This validation analysis makes no test or timing claim.
