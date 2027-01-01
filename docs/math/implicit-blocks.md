@@ -443,3 +443,70 @@ settings above, one CPU and fresh selections without cached columns.
 Include both k-means fits, numerical library calls and label checks.
 Verify both label arrays in every pair. Use the same two warmups,
 ten balanced pairs and paired confidence rule as for history construction.
+
+### Assignment-only replay
+
+At `62a4c38` the [two-seed test](../../tests/unit/test_clustering.py)
+compares both constructors on a reordered selection with a repeated
+pair and an unseen validation user. It forbids the two diagnostic
+passes and checks that all three selected training columns remain
+unmaterialized at the end of construction. With 25,604,411 rows,
+three four-byte columns alone would occupy 293.02 MiB.
+
+On 100K split 1103 the grouped reference fits matched the earlier
+full-artifact results for seed 1. All assignments, cluster histories,
+eight parameter arrays, validation curves and raw final validation
+scores matched exactly over 14 SVD++ and 18 CB epochs.
+
+The repeated 32M CB probe matched both assignment hashes, both
+history counts and the validation RMSE exactly. The SHA-256 of
+the 3,200,020 clipped predictions in both processes was
+`24b8beab18a7c9000450a9c92f535956dbf0db682556416494fb6564c1ac273b`.
+Peak RSS through setup fell from 2013.45 to 1253.68 MiB. The peak
+through the final validation check fell to 1704.08 MiB, a reduction
+of 309.37 MiB (15.4%). Setup took 66.16 s and the epoch 27.87 s,
+with 103.33 s elapsed and 101.65 CPU seconds in total. The single
+32M replay does not estimate a speedup.
+
+To reproduce the paired check at `62a4c38`, extract
+`35c9c1b:scripts/classic_study.py` and
+`35c9c1b:src/recsys_lab/clustering/latent_kmeans.py` with `git show`
+as `old_trial.py` and `old_induction.py` on a temporary import path.
+In the first file redirect the import of `induce_train_only_clusters`
+to `old_induction`. Run each dataset in a fresh pinned process with
+the numerical libraries limited to one thread. Use `name` equal to
+`"ml100k"` or `"ml1m"`.
+
+```python
+import json
+from copy import copy
+from pathlib import Path
+from old_trial import Trial as Reference
+from scripts.benchmark_blocks import paired, training_split
+from scripts.classic_study import Trial, fingerprint
+
+train = training_split(name)[0].train
+params = json.loads(Path("configs/experiments/classic-confirmation.json").read_text())["cb"]
+params.update(epochs=1, sgd_order="user", induction_epochs=1, restarts=1)
+a, b = Reference(**params), Trial(**params)
+kernels = {"full": lambda t: a.model(t, 1), "labels": lambda t: b.model(t, 1)}
+result = paired(kernels, lambda: (copy(train),),
+                lambda _, m: [fingerprint(m.user_clusters), fingerprint(m.item_clusters)])
+assert result["hashes"]["full"] == result["hashes"]["labels"]
+```
+
+[All pairs](../induction-timings.csv) finished with identical labels.
+Each row below reports ten measured pairs after two warmup pairs,
+Intel U300 CPU 1. Times are medians in milliseconds. The ratio is the
+median of the paired elapsed time ratios. The interval uses 30,000
+paired bootstrap resamples. RSS includes both paths in one process.
+
+| Split 1103 | Full wall / CPU | Labels wall / CPU | Ratio [95% interval] | Load range | Peak MiB |
+|---|---:|---:|---:|---:|---:|
+| 100K | 135.28 / 134.96 | 107.81 / 107.82 | 0.920 [0.774, 0.984] | 10.65–10.71 | 291.01 |
+| 1M | 889.48 / 875.59 | 643.69 / 642.24 | 0.762 [0.704, 0.801] | 9.75–10.79 | 341.09 |
+
+Only 1M passed the prespecified timing threshold, with a 23.8%
+paired median reduction in model construction time. On 100K the
+median ratio exceeded 0.90. Neither result estimates the improvement
+for the original 30-epoch induction with six restarts or for a full fit.
