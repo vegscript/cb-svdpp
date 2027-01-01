@@ -496,6 +496,23 @@ and the durable ledger entry before another attempt can start.
 A driver killed with SIGKILL cannot run cleanup. Preserve the pending
 marker and require reconciliation in this case.
 
+The Linux driver uses a pidfd to signal only its own child. Keep both
+in one service with `KillMode=control-group` so a hard loss of the
+driver also triggers cleanup of the unit. A missing process handle
+leaves the attempt pending. Retry explicitly from the beginning of
+that candidate after verifying the ledger.
+
+In a local probe on `2e2e34f`, sending SIGTERM only to the driver
+left the child writing its marker and the ledger empty. The updated
+[driver tests](../tests/unit/test_screen.py) verified that SIGTERM,
+SIGINT and SIGHUP each stopped the child and charged its CPU time. A separate 5,000-rating synthetic run interrupted the first
+SVD++ search process and charged 119,340 µs. Its retry kept candidate
+zero. Both attempts had a 369 s integer limit because the debit did
+not cross a whole-second boundary. The ten charges covered nine
+successful fits and one interruption. SVD++ accounted for 8,882,743 µs
+including the interruption. Both splits completed 15 confirmation
+fits and 30,000 bootstrap draws each. This checks accounting only.
+
 ### Checking a finalist's stopping step
 
 For a fixed candidate let t be the first minimum of (validation RMSE,
