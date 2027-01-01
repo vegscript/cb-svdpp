@@ -775,3 +775,35 @@ posterior but still needs a measured workspace check. The original
 rank-32, 64-draw reference is below this arithmetic cutoff. Only a
 full monitored fit can establish its actual peak. Do not add peaks
 from separate one-sweep and synthetic runs.
+
+## Work required by the 1M screen
+
+Count every attempt in the frozen seed-1 list once, excluding retries.
+For SGD report epochs by row order and individual history visits.
+For Gibbs report the number of fits F, sweeps T and retained draws S
+by rank. The absolute ceiling on the mean CPU cost per sweep,
+including all other charges allocated over those sweeps, is 21,600
+seconds divided by the total sweep count. This necessary condition
+ignores the per-attempt reserve and cannot authorize a launch.
+
+Measure a local sensitivity check on the verified 1M split 1103. At
+each planned rank use seed 1 and default priors for three sweeps,
+retaining the last two. Before accepting any cost observation require
+the same input, parameter, score and prefix checks as the full-length
+encoding check above (1e−10 across encodings and 1e−12 across scorers).
+Use one pinned CPU, CSR then blocks, in increasing rank order.
+
+Measure process CPU from the start of the fit until callback one
+and from each callback exit to the next entry. This excludes validation
+and instrumentation inside the callbacks. For each rank let A be the
+first interval and B and C the two later ones. Evaluate the scenario
+
+    sum over ranks of F A + (T − F) (B + C) / 2.
+
+This assumes the same first-interval cost per fit and the same later
+cost at all chain lengths and priors for a given rank. Also replace
+the average by the smaller and larger observation per rank. These are
+sensitivity calculations, neither statistical bounds nor predictions
+for the workstation. Setup outside the fit, validation, teardown and
+retries remain unpriced. Keep the screen, encoding and budget unchanged.
+No test scoring or model selection. No timing superiority claim.
