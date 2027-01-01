@@ -508,10 +508,23 @@ original full trial definitions for repeats, including the original
 epoch or iteration count. Run `python -m scripts.screen next --root
 artifacts/benchmarks/scale-1m-screen` once per attempt. After the first
 planned attempt, `python -m scripts.screen report` shows cumulative
-charges and successful counts. Selection stays null while the plan
-is unfinished. Check `allowance.screen_complete` for each family
-before interpreting any development result. Do not issue a test
-confirmation from this report.
+charges and successful counts. Selection stays null until the plan
+is complete, each family has a finalist with both repeats and no
+partial triplet remains. Check `allowance.screen_complete` for each
+family before interpreting any development result. Do not issue a
+test confirmation from this report.
+
+In two local checks with 5,000 synthetic ratings, the first three
+fits arrived in CB, Bayesian MF, SVD++ order. A fourth fit introduced
+a new SVD++ profile. Six repeats then completed the original three
+triplets. Each run reproduced all ten start limits, the family CPU
+sums and the entire selection from a separately assembled curve
+index. All three initial lists remained flagged as partial. The
+[ledger test](../tests/unit/test_screen.py) also verifies a failure
+in each stage, a changed plan, an altered initial charge and an
+intermediate stage ending with only seed 3 repeats. Repeating the
+separate large-release fixture at `79ec4d5` retained three profiles
+and completed 15 fits and 30,000 draws on each synthetic split.
 
 ### Stopping a search attempt
 
