@@ -18,32 +18,13 @@ from recsys_lab import _native
 from recsys_lab.data.processed import load_ratings_data_from_manifest
 from recsys_lab.data.splitters import random_split_with_train_coverage
 from scripts.classic_study import BayesianTrial, Trial, fingerprint
-from scripts.screen import balances, planned_runs, search_inputs, verified_result
-from scripts.select_profiles import digest, select
+from scripts.screen import audit_search
+from scripts.select_profiles import digest
 from scripts.stream_bayes import posterior_mean
 from scripts.study_inputs import REGISTRY, verify
 
 SEEDS = (101, 127, 149, 173, 197)
 SPLITS = (2909, 4153)
-
-
-def audit_search(root, ledger):
-    """Build the candidate list in first-success order, charging every attempt."""
-    allowance, plan = search_inputs(root)
-    records = [json.loads(line) for line in ledger.splitlines()]
-    charged, completed = balances(records, int(allowance["per_family_cpu_s"] * 1_000_000))
-    groups = {}
-    for record, spec in planned_runs(records, allowance, plan):
-        run = verified_result(root, record)
-        if spec != {key: run[key] for key in ("method", "trial", "seed")}:
-            raise ValueError("result differs from planned fit")
-        if any(run[key] != value for key, value in allowance["context"].items()):
-            raise ValueError("search and reference contexts differ")
-        groups.setdefault((run["method"], digest(run["trial"])), []).append(run)
-    if sum(completed.values()) != len(plan):
-        raise ValueError("incomplete search plan")
-    selection = select(list(groups.values()), json.loads(REGISTRY.read_text()))
-    return dict(selection=selection, allowance=allowance, charged_us=charged, completed=completed)
 
 
 def proposal(root):

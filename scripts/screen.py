@@ -19,7 +19,7 @@ METHODS = ("svd", "cb", "bayes")
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 
 
-def balances(records, allowance_us=None):
+def balances(records, allowance_us=None, screen_attempts=0):
     """Derive each start limit and candidate from the preceding attempts."""
     if allowance_us is None:
         allowance_us = ALLOWANCE * 1_000_000
@@ -29,12 +29,13 @@ def balances(records, allowance_us=None):
         name = row["method"]
         if name not in charged:
             raise ValueError("unknown screening method")
+        ceiling = ALLOWANCE * 1_000_000 if position < screen_attempts else allowance_us
         index = completed[name]
         stem = f"{position:03d}-{name}-{index}"
         if (
             row["candidate"] != index
             or row["stem"] != stem
-            or row["limit_s"] != cpu_limit(charged[name], allowance_us)
+            or row["limit_s"] != cpu_limit(charged[name], ceiling)
             or type(row["returncode"]) is not int
             or type(row["cpu_us"]) is not int
             or row["cpu_us"] <= 0
@@ -51,7 +52,7 @@ def balances(records, allowance_us=None):
             raise ValueError(f"invalid accounting at {stem}")
         charged[name] += row["cpu_us"]
         completed[name] += int(row["returncode"] == 0)
-        if charged[name] > allowance_us:
+        if charged[name] > ceiling:
             raise ValueError(f"screening budget exceeded for {name}")
     return charged, completed
 
@@ -69,19 +70,28 @@ def child_cpu_us():
     return round((usage.ru_utime + usage.ru_stime) * 1_000_000)
 
 
-def search_inputs(root):
+def search_inputs(root, records):
     from scripts.classic_study import BayesianTrial, Trial
-    from scripts.select_profiles import digest, search_allowance
+    from scripts.select_profiles import digest, primary_release, search_allowance
     from scripts.study_inputs import REGISTRY
 
-    refs = [json.loads((root / "references" / f"{name}.json").read_text()) for name in METHODS]
-    allowance = search_allowance(refs, json.loads(REGISTRY.read_text()))
+    initial = []
+    count = next((i for i, row in enumerate(records) if "planned" in row), len(records))
+    if count:
+        report, initial = screen_results(root, records[:count])
+        allowance = report["refinement"]
+        if allowance is None:
+            raise ValueError("need a 1M reference for each family")
+        primary_release(initial[0], json.loads(REGISTRY.read_text()))
+    else:
+        refs = [json.loads((root / "references" / f"{name}.json").read_text()) for name in METHODS]
+        allowance = search_allowance(refs, json.loads(REGISTRY.read_text()))
     if allowance != json.loads((root / "allowance.json").read_text()):
         raise ValueError("search allowance differs from the reference fits")
     plan = json.loads((root / "plan.json").read_text())
-    if not plan or plan[0] != dict(method="svd", seed=1, trial=refs[0]["trial"]):
+    if not plan or (not initial and plan[0] != dict(method="svd", seed=1, trial=refs[0]["trial"])):
         raise ValueError("start the plan with the SVD++ reference")
-    seen = {}
+    seen = {(r["method"], digest(r["trial"])): {1} for r in initial}
     for spec in plan:
         name, trial = spec["method"], spec["trial"]
         seeds = seen.setdefault((name, digest(trial)), set())
@@ -98,7 +108,7 @@ def search_inputs(root):
         ):
             raise ValueError("invalid planned fit")
         seeds.add(spec["seed"])
-    return allowance, plan
+    return allowance, plan, initial
 
 
 def planned_runs(records, allowance, plan):
@@ -107,7 +117,7 @@ def planned_runs(records, allowance, plan):
 
     position = announced = 0
     checksums = {}
-    for row in records:
+    for row in records[allowance.get("screen_attempts", 0) :]:
         size = row["planned"]
         if size not in checksums:
             checksums[size] = digest([allowance, plan[:size]])
@@ -170,10 +180,12 @@ def attempt(root, method=None, index=None, command=None):
             raise ValueError("unreconciled screening attempt")
         extra = {}
         allowance_us = ALLOWANCE * 1_000_000
+        screen_attempts = 0
         if command is None:
             from scripts.select_profiles import digest
 
-            allowance, plan = search_inputs(root)
+            allowance, plan, _ = search_inputs(root, history)
+            screen_attempts = allowance.get("screen_attempts", 0)
             position = sum(1 for _ in planned_runs(history, allowance, plan))
             if position >= len(plan):
                 raise ValueError("no further trial planned")
@@ -199,7 +211,9 @@ def attempt(root, method=None, index=None, command=None):
                 "--overrides",
                 json.dumps(spec["trial"]),
             ]
-        charged, completed = balances(history, allowance_us)
+        elif any("planned" in row for row in history):
+            raise ValueError("initial screen already closed")
+        charged, completed = balances(history, allowance_us, screen_attempts)
         limit = cpu_limit(charged[method], allowance_us)
         if extra:
             index = completed[method]
@@ -242,54 +256,95 @@ def verified_result(root, record):
     return run
 
 
-def audit(root):
-    """Replay charges and rank only verified, complete seed-one curves."""
-    from scripts.compare_curves import MATCH, best_checkpoint, check_curve, replay_profile
-    from scripts.profile_models import screening_trials
+def audit_search(root, ledger, *, require_complete=True):
+    """Verify planned curves and reconcile all charges before selection."""
+    from scripts.select_profiles import digest, select
+    from scripts.study_inputs import REGISTRY
 
-    plans = {name: screening_trials(name) for name in METHODS}
-    ranked = {name: [] for name in METHODS}
-    context = None
+    records = [json.loads(line) for line in ledger.splitlines()]
+    allowance, plan, initial = search_inputs(root, records)
+    charged, completed = balances(
+        records, int(allowance["per_family_cpu_s"] * 1_000_000), allowance.get("screen_attempts", 0)
+    )
+    groups = {(r["method"], digest(r["trial"])): [r] for r in initial}
+    for record, spec in planned_runs(records, allowance, plan):
+        run = verified_result(root, record)
+        if spec != {key: run[key] for key in ("method", "trial", "seed")}:
+            raise ValueError("result differs from planned fit")
+        if any(run[key] != value for key, value in allowance["context"].items()):
+            raise ValueError("search and reference contexts differ")
+        groups.setdefault((run["method"], digest(run["trial"])), []).append(run)
+    selection = None
+    finished = sum(completed.values()) == len(initial) + len(plan)
+    if require_complete and not finished:
+        raise ValueError("incomplete search plan")
+    # A development stage can end before any repeats have been announced.
+    finalists = {name for (name, _), runs in groups.items() if len(runs) == 3}
+    ready = finalists == set(METHODS) and all(len(runs) in (1, 3) for runs in groups.values())
+    if finished and (require_complete or ready):
+        selection = select(list(groups.values()), json.loads(REGISTRY.read_text()))
+    return dict(selection=selection, allowance=allowance, charged_us=charged, completed=completed)
+
+
+def audit(root):
+    """Report the original 1M screen or the completed refinement."""
     with (root / "ledger.jsonl").open("rb") as ledger:
         fcntl.flock(ledger, fcntl.LOCK_SH | fcntl.LOCK_NB)
         if (root / "pending.json").exists():
             raise ValueError("unreconciled screening attempt")
         raw = ledger.read()
         records = [json.loads(line) for line in raw.splitlines()]
-        charged, completed = balances(records)
-        for record in records:
-            name, index, stem = record["method"], record["candidate"], record["stem"]
-            if index >= len(plans[name]):
-                raise ValueError(f"unknown candidate at {stem}")
-            if record["returncode"]:
-                continue
-            run = verified_result(root, record)
-            cohort = {key: run[key] for key in MATCH}
-            if context is None:
-                context = cohort
-            if (
-                cohort != context
-                or run["dataset"] != "ml1m"
-                or run["split_seed"] != 1103
-                or run["seed"] != 1
-                or run["candidate"] != index
-                or run["trial"] != asdict(plans[name][index])
-                or run["myfm"] != ("0.4.0" if name == "bayes" else None)
-            ):
-                raise ValueError(f"inconsistent screening result at {stem}")
-            check_curve(run)
-            best = best_checkpoint(run)
-            step = best["step"]
-            ranked[name].append(
-                dict(
-                    candidate=index,
-                    step=step,
-                    rmse=best["rmse"],
-                    cpu_s=best["cpu_s"],
-                    boundary=step in (run["curve"][0]["step"], run["curve"][-1]["step"]),
-                    replay=replay_profile(run, step),
-                )
+        if any("planned" in row for row in records):
+            report = audit_search(root, raw, require_complete=False)
+        else:
+            report, _ = screen_results(root, records)
+        return dict(ledger_sha256=hashlib.sha256(raw).hexdigest(), **report)
+
+
+def screen_results(root, records):
+    from scripts.compare_curves import MATCH, best_checkpoint, check_curve, replay_profile
+    from scripts.profile_models import screening_trials
+    from scripts.select_profiles import digest
+
+    plans = {name: screening_trials(name) for name in METHODS}
+    ranked = {name: [] for name in METHODS}
+    context = None
+    curves = {name: [] for name in METHODS}
+    charged, completed = balances(records)
+    for record in records:
+        name, index, stem = record["method"], record["candidate"], record["stem"]
+        if index >= len(plans[name]):
+            raise ValueError(f"unknown candidate at {stem}")
+        if record["returncode"]:
+            continue
+        run = verified_result(root, record)
+        cohort = {key: run[key] for key in MATCH}
+        if context is None:
+            context = cohort
+        if (
+            cohort != context
+            or run["dataset"] != "ml1m"
+            or run["split_seed"] != 1103
+            or run["seed"] != 1
+            or run["candidate"] != index
+            or run["trial"] != asdict(plans[name][index])
+            or run["myfm"] != ("0.4.0" if name == "bayes" else None)
+        ):
+            raise ValueError(f"inconsistent screening result at {stem}")
+        check_curve(run)
+        curves[name].append(run)
+        best = best_checkpoint(run)
+        step = best["step"]
+        ranked[name].append(
+            dict(
+                candidate=index,
+                step=step,
+                rmse=best["rmse"],
+                cpu_s=best["cpu_s"],
+                boundary=step in (run["curve"][0]["step"], run["curve"][-1]["step"]),
+                replay=replay_profile(run, step),
             )
+        )
 
     families = {}
     for name, rows in ranked.items():
@@ -302,13 +357,23 @@ def audit(root):
             remaining_search_us=SEARCH_SECONDS * 1_000_000 - spent,
             ranked=sorted(rows, key=lambda row: (row["rmse"], row["cpu_s"], row["candidate"])),
         )
-    return dict(ledger_sha256=hashlib.sha256(raw).hexdigest(), context=context, families=families)
+    refinement = None
+    if all(completed.values()):
+        refinement = dict(
+            context=context,
+            screen_attempts=len(records),
+            screen_sha256=digest(records),
+            screen_complete={m: families[m]["complete"] for m in METHODS},
+            screen_charged_us=charged,
+            per_family_cpu_s=SEARCH_SECONDS,
+        )
+    return dict(context=context, families=families, refinement=refinement), [run for m in METHODS for run in curves[m]]
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("method", choices=(*METHODS, "report", "next"))
-    parser.add_argument("--root", type=Path, help="large-release evidence directory for next")
+    parser.add_argument("--root", type=Path, help="evidence directory for a planned fit")
     parser.add_argument("index", type=int, nargs="?")
     args = parser.parse_args()
     if args.method == "next":

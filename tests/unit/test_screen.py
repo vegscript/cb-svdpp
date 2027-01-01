@@ -69,6 +69,9 @@ def fake_attempt(root, method, index, error=0.9, **changes):
         dict(step=i, rmse=error if i == first + 1 else 1.0, cpu_s=i / 1e6, wall_s=i / 1e5, peak_rss_kib=100)
         for i in range(first, last + 1)
     ]
+    if method == "bayes":
+        for point in curve:
+            point.update(draw_mean=point["step"] / 10, draw_rmse=point["step"] / 100)
     run = dict(
         dataset="ml1m",
         split_seed=1103,
@@ -190,3 +193,84 @@ def test_unavailable_process_handle_blocks_retry(tmp_path, monkeypatch):
     assert not (tmp_path / "ledger.jsonl").read_text()
     with pytest.raises(ValueError, match="unreconciled"):
         screen.attempt(tmp_path, "svd", 0, [])
+
+
+def test_refinement_reuses_screen_and_charges_both_stages(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+
+    from scripts import study_inputs
+    from scripts.select_profiles import select
+
+    registry = {
+        "ml1m": dict(
+            arrays=dict(input_hashes=["x", "y", "z"]),
+            splits={"1103": dict(train=[80, "a"], validation=[10, "b"])},
+        )
+    }
+    file = tmp_path / "registry.json"
+    file.write_text(json.dumps(registry))
+    monkeypatch.setattr(study_inputs, "REGISTRY", file)
+    failure = screen.attempt(tmp_path, "cb", 0, [sys.executable, "-c", "raise SystemExit(4)"])
+    starts = {}
+    for method in ("bayes", "svd", "cb"):
+        row = fake_attempt(tmp_path, method, 0, train_rows=80, validation_rows=10)
+        starts[method] = json.loads((tmp_path / (row["stem"] + ".json")).read_text())
+    report = screen.audit(tmp_path)
+    budget = report["refinement"]
+    assert budget["screen_attempts"] == 4 and not any(budget["screen_complete"].values())
+    assert budget["screen_charged_us"]["cb"] == failure["cpu_us"] + row["cpu_us"]
+    (tmp_path / "allowance.json").write_text(json.dumps(budget))
+    plan = [dict(method=m, trial=starts[m]["trial"], seed=s) for s in (3, 7) for m in ("cb", "svd", "bayes")]
+    path = tmp_path / "plan.json"
+    path.write_text(json.dumps([plan[0] | dict(seed=1)]))
+    with pytest.raises(ValueError, match="invalid planned"):
+        screen.attempt(tmp_path)
+    path.write_text(json.dumps(plan[:3]))
+    monkeypatch.setattr(screen.os, "sched_getaffinity", lambda _: {7})
+    monkeypatch.setattr(screen.subprocess, "check_output", lambda *a, **k: "rev")
+    ticks = iter(i * 2_500_000 for i in range(14))
+    monkeypatch.setattr(screen, "child_cpu_us", lambda: next(ticks))
+    calls = iter([None, *plan])
+
+    def fit(cmd, stdout, stderr):
+        spec = next(calls)
+        if spec is None:
+            return 4, None
+        assert cmd[cmd.index("ml1m") + 1] == spec["method"]
+        assert int(cmd[cmd.index("--seed") + 1]) == spec["seed"]
+        stdout.write(json.dumps(starts[spec["method"]] | spec | dict(candidate=None)).encode())
+        return 0, None
+
+    monkeypatch.setattr(screen, "_stop_guard", lambda: nullcontext(fit))
+    fail = screen.attempt(tmp_path)
+    assert fail["returncode"] == 4
+    partial = screen.audit(tmp_path)
+    assert partial["selection"] is None
+    assert partial["charged_us"]["cb"] == budget["screen_charged_us"]["cb"] + fail["cpu_us"]
+    with pytest.raises(ValueError, match="closed"):
+        screen.attempt(tmp_path, "cb", 1, [])
+    path.write_text(json.dumps(plan[::-1]))
+    with pytest.raises(ValueError, match="changed search plan"):
+        screen.attempt(tmp_path)
+    path.write_text(json.dumps(plan[:3]))
+    for _ in plan[:3]:
+        screen.attempt(tmp_path)
+    assert screen.audit(tmp_path)["selection"] is None
+    path.write_text(json.dumps(plan))
+    for _ in plan[3:]:
+        screen.attempt(tmp_path)
+    result = screen.audit(tmp_path)
+    records = [json.loads(line) for line in (tmp_path / "ledger.jsonl").read_text().splitlines()]
+    spent = dict.fromkeys(screen.METHODS, 0)
+    for i, record in enumerate(records):
+        method = record["method"]
+        assert record["limit_s"] == ((21600 if i < 4 else 43200) * 1_000_000 - spent[method]) // 1_000_000 - 1
+        spent[method] += record["cpu_us"]
+    assert result["charged_us"] == spent
+    assert result["completed"] == dict.fromkeys(screen.METHODS, 3)
+    groups = [[starts[m], *(dict(starts[m], seed=s, candidate=None) for s in (3, 7))] for m in screen.METHODS]
+    assert result["selection"] == select(groups, registry)
+    records[0]["cpu_us"] += 1
+    (tmp_path / "ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
+    with pytest.raises(ValueError, match="allowance|accounting"):
+        screen.audit(tmp_path)
