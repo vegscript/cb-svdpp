@@ -189,3 +189,40 @@ and 18 CB validation RMSEs and the two final prediction hashes matched
 the original one-worker trajectories at `ba3a196`. Both SGD orders
 also passed the fitted and reload fixtures. The study keeps one worker
 for its primary comparisons.
+
+## Reloading saved predictors
+
+A saved SVD++ or CB-SVD++ predictor stores the parameters, cluster
+assignments, rating scale, mean and distinct item histories. On reload
+the history of each user must be strictly increasing. This invariant
+ensures each item contributes at most once to the implicit sum and its
+normalizer. Test an equivalent check on the flat array before rebuilding
+cluster counts. Keep the existing file format and every other check.
+
+For offsets p with p[0] = 0 and p[U] = H, position j in 1,…,H−1
+is inside a history exactly when j is absent from the offsets. Compare
+item[j] ≤ item[j−1] at each such position. Mask all row starts, including
+repeated offsets for empty users. Two sentinel positions at 0 and H
+avoid special cases for empty leading and trailing rows. The resulting
+test fails exactly when at least one original row test fails. It uses
+H+1 temporary booleans. Release this buffer before building cluster
+histories. Check against the original loop on all partitions of short
+item strings, plus corrupted archives and round trips at both dtypes.
+
+Use the ten existing 1M rank-96 predictors from the previous comparison,
+seeds 11, 23, 37, 53 and 71 for each method. Read only the saved model
+and its manifest. Check the original training and validation row
+identities. For every predictor require identical configuration, scale,
+mean, cluster assignments, parameters, histories, derived counts and
+norms, and raw and clipped validation predictions. Require a second
+save and reload to preserve predictions. Never read old test residuals.
+
+Benchmark the complete load call on the two seed-11 files. Compare
+against the original loader with the same native binary and warmed
+filesystem cache, one pinned CPU, two warmup pairs and ten measured
+pairs in balanced order. Apply the study's paired speed rule separately
+per method. Report file bytes, serialization time to a temporary file,
+load time, first prediction with empty model caches and repeated
+prediction on the same resident validation IDs. Exclude hashing and
+checks from timings. Writes close the archive without a durability
+flush. These measurements do not represent cold disk latency.
