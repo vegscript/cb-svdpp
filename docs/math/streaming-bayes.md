@@ -883,3 +883,36 @@ biases, factors, raw scores and clipped RMSE across encodings to
 absolute tolerance 1e−10. For each draw require the native and
 sparse scores to agree within 1e−12. No test scoring, speed claim
 or change to the reference. These peaks apply to one sweep only.
+
+### Isolated one-sweep observations
+
+Run `python -m scripts.check_relations --capacity ml1m` and substitute
+`ml20m` for the larger release. At `b1191dc` on U300 CPU 1, each
+worker used myFM 0.4.0 with one retained draw. The [worker
+reports](../gibbs-encoding-peaks.csv) give exact peaks in KiB and
+hashes after clipping. Decimal GB below are cumulative process
+peaks through fitting and through validation prediction.
+
+| Release | CSR fit / validation | Blocks fit / validation | Reduction through validation | Service peak |
+|---|---:|---:|---:|---:|
+| 1M | 0.413 / 0.413 | 0.386 / 0.387 | 6.4% | 652.6 MiB |
+| 20M | 3.276 / 3.276 | 2.586 / 2.586 | 21.0% | 3.1 GiB |
+
+Both services used zero swap. The service includes the parent, worker
+and interprocess transfer. It is measured by cgroup accounting and
+can exclude file-backed pages charged elsewhere. On 20M the observed
+worker difference through prediction was 689,221,632 bytes. The
+feature ratio 285,380 / 165,237 exceeded the training row ratio.
+Multiplying the 20M block peak by the former gave 4.467 GB, below
+the 5.6 GB admission threshold.
+
+| Release | Validation rows | Max parameter error | Max raw score error | Max native scorer error |
+|---|---:|---:|---:|---:|
+| 1M | 100,020 | 2.06e−15 | 3.56e−15 | 8.00e−15 |
+| 20M | 2,000,026 | 1.48e−14 | 2.05e−14 | 9.77e−15 |
+
+Error bounds are rounded upward. Both CSR score hashes matched
+the prior runs exactly. Each pair of encodings had different clipped
+score hashes but identical validation RMSE. These single observations
+measure the first sweep. They cannot establish a full-chain memory
+bound or justify changing the reference encoding.
