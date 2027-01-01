@@ -554,6 +554,33 @@ this procedural check. CB used epoch 15 and the Bayesian reference
 used all 128 sweeps in both comparisons. The latter is a known short
 chain. These results provide no comparison of tuned model quality.
 
+### Repeating the timing assessment
+
+Freeze the seed-1 choices before test scoring. For each chosen deadline
+and method, record the wall time to the **same step** on seeds 3 and 7
+if the candidate was a finalist. The timing includes validation on
+the same split after every reported step. Count a repeat as on time
+exactly when its cumulative time at that step is at most the deadline.
+Report both times, including overruns. A screened candidate without
+repeat curves has unknown repeatability. A missing seed-1 choice stays
+missing. Do not select a different step on repeats or drop a late run.
+These two observations describe timing variability. They cannot certify
+a probability of meeting the deadline.
+
+For each split report a separate descriptive frontier of all distinct
+locked profiles. Its coordinates are mean test RMSE, median elapsed
+seconds through prediction and metrics, and maximum process peak RSS
+over the five fresh seeds. Median CPU seconds and individual runs are
+also reported. Use ordinary componentwise dominance with at least one
+strict inequality. This retains tied triples. Confirmation omits
+intermediate validation, so these times cannot establish compliance
+with validation deadlines. Do not use the test frontier for reselection.
+
+Before using either summary, require unchanged choices on the saved
+100K curves and exact timing agreement with direct step lookups.
+Exercise equality, a late repeat and absent repeats separately.
+Check the frontier against exhaustive pairwise comparisons and
+verify the complete reporting path on both synthetic splits.
 
 ### Memory check for paired comparisons
 
