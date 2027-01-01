@@ -620,3 +620,36 @@ from the short probe alone, including setup and launch. Compute
 (predicted − observed) / observed. Flag an absolute discrepancy
 above 20% as a poor planning estimate for that case. Two fixed
 profiles cannot validate extrapolation across all ranks or hosts.
+
+### 1M replay results
+
+At `b94bcca`, run `python -m scripts.profile_models ml1m METHOD --curve
+--overrides '{"epochs":18,"sgd_order":"user"}'` with METHOD first
+`svd`, then `cb`, in separate processes pinned to U300 CPU 1.
+The archived rating-order curves and the new grouped curves matched
+their own three-epoch probes at all 12 available points. Both
+assignment hashes agreed for each method. The [full traces](../sgd-order-1m.csv)
+include cumulative validation CPU and cumulative CPU through each
+grouped checkpoint. Total child CPU is repeated per fit.
+
+| Method | Epoch | Rating RMSE | User RMSE | User − rating |
+|---|---:|---:|---:|---:|
+| SVD++ | 14 | 0.837807 | 0.838548 | +0.000741 |
+| SVD++ | 18 | 0.839187 | 0.839851 | +0.000664 |
+| CB-SVD++ | 18 | 0.836684 | 0.836969 | +0.000285 |
+
+Both models stayed within the single-seed guard at their original
+stops, although both grouped runs had higher errors there. SVD++
+reached 0.837807 at epoch 14 in rating order and 0.838266 at epoch
+13 in user order. Both CB minima occurred at epoch 18, the last
+observation. Its stopping point remains unresolved. Keep the two
+orders as separate training choices. This single paired seed cannot
+support a quality ranking or a change to the default.
+
+| Grouped run | Predicted CPU s | Measured CPU s | Relative error |
+|---|---:|---:|---:|
+| SVD++ | 13.792 | 13.691 | +0.74% |
+| CB-SVD++ | 24.921 | 27.012 | −7.74% |
+
+Both differences are within the 20% planning threshold. The check
+covers only rank 96, one seed and the original induction settings.
