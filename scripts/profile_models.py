@@ -140,11 +140,20 @@ def trajectory(train, valid, trial, seed):
         prediction = np.clip(raw, train.rating_min, train.rating_max)
     else:
         model = trial.model(train, seed)
+        setup = elapsed()
         model.fit(train, validation=valid, on_validation=record)
         prediction = model.predict_dataset(valid)
     finished = elapsed()
     if not curve or rmse(valid.ratings, prediction) != curve[-1]["rmse"]:
         raise ValueError("final score does not reproduce the validation curve")
+    work = {}
+    if not bayes:
+        work = dict(
+            setup=setup,
+            epoch_s=model.epoch_durations_seconds,
+            assignment_hashes=[fingerprint(ids) for ids in (model.user_clusters, model.item_clusters)],
+            **history_visits(model, train),
+        )
     return dict(
         trial=asdict(trial),
         seed=seed,
@@ -152,7 +161,7 @@ def trajectory(train, valid, trial, seed):
         prediction_hash=fingerprint(prediction),
         **split_identity(train, valid),
         **finished,
-        **({} if bayes else history_visits(model, train)),
+        **work,
     )
 
 

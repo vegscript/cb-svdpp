@@ -75,9 +75,14 @@ def test_trajectory_reproduces_untimed_fit_and_charges_validation(kind):
     if kind == "bayes":
         assert all(np.isfinite([row["draw_mean"], row["draw_rmse"]]).all() for row in curve)
     else:
+        for field in ("wall_s", "cpu_s", "peak_rss_kib"):
+            assert 0 < report["setup"][field] <= curve[0][field]
+        assert len(report["epoch_s"]) == trial.epochs
+        assert 0 < sum(report["epoch_s"]) <= report["wall_s"] - report["setup"]["wall_s"]
+        model = trial.model(train, 3)
+        assert report["assignment_hashes"] == [fingerprint(model.user_clusters), fingerprint(model.item_clusters)]
         assert report["item_visits_per_pass"] == (16 if kind == "rating" else 4)
         assert report["group_visits_per_pass"] == (4 if kind == "rating" else 1)
-        model = trial.model(train, 3)
         with pytest.raises(ValueError, match="requires validation"):
             model.fit(train, on_validation=lambda *args: None)
         assert [row["rmse"] for row in curve] == model.fit(train, validation=valid).validation_rmse

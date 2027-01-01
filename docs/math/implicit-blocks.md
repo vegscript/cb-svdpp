@@ -349,3 +349,50 @@ initial states and order. Require finite parameters, maximum raw
 validation score error below 0.001 and absolute clipped validation
 RMSE change below 0.00001 as on 100K. Record all parameter maxima
 and the order hash. A failure remains a failed check.
+
+Run `python -m scripts.check_blocks --longest` at `36a1028`. For one
+traversal the direct kernel visits 26,925² = 724,955,625 implicit
+item rows, the grouped kernel 26,925. Both process 26,925 ratings.
+The same initial state is copied before training. Each implementation
+scores on 3,164 validation rows. The following absolute differences
+are rounded up.
+
+| Maximum difference | SVD++ | CB-SVD++ |
+|---|---:|---:|
+| User bias | 1.50e−8 | 7.46e−9 |
+| Item bias | 3.73e−9 | 3.73e−9 |
+| User factors | 3.73e−9 | 2.80e−9 |
+| Item factors | 2.61e−8 | 1.80e−8 |
+| Implicit item factors | 1.12e−6 | 1.09e−6 |
+| User cluster factors | 0 | 7.46e−9 |
+| Item cluster factors | 0 | 2.24e−8 |
+| Implicit cluster factors | 2.50e−7 | 4.53e−7 |
+| Raw validation prediction | 6.20e−8 | 6.59e−8 |
+| Absolute clipped RMSE change | 1.06e−9 | 5.94e−10 |
+
+Both checks passed. The order SHA-256 was
+`d40d7f7f2e1a2922a1c3d9e28960fc18a9af526e488783ad8c65370c864c640c`.
+An independent reconstruction used the inverse permutation to sort the
+selected training positions by shuffle position. It reproduced that
+hash and both row counts. Every training item in this block was distinct.
+
+## Whole-split capacity check
+
+Run one complete grouped training epoch at rank 96 on 32M split 2909,
+seed 1. Start with SVD++, then CB with alpha 0.08. For this capacity
+probe only, use one biased MF induction epoch at rank 64 and one
+k-means initialization per axis. Use the same 64 user and 128 item
+clusters as the reference. All other settings come from the original
+profiles. Require the registered input and ordered row hashes, finite
+training state, one finite validation checkpoint reproduced by the
+final prediction, and 25,604,411 individual history visits per pass.
+The zero-alpha group must have 200,948 visits. CB group visits must
+lie between that number and 14,056,424. Never score test rows.
+
+Use fresh processes on one CPU with at most 4 GB each, zero swap.
+Measure model construction (including CB induction), epoch time
+(including shuffle and grouping) and total time through validation.
+The remainder includes initialization, history construction,
+validation and checks inside the timer. Record the assignment and
+prediction hashes after timing. This is a feasibility check, separate
+from the full reference runs used to determine search allowances.
