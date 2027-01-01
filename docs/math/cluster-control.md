@@ -96,3 +96,70 @@ By epoch 18 the zero-weight mean had deteriorated by 0.008544. The
 crossover is a descriptive observation after inspecting the curves.
 No stopping rule was selected. A tuned comparison must still choose
 each method's step separately and evaluate it on independent runs.
+
+## Separating shared updates from the starting values
+
+The permutation control changes both the initial group vectors seen
+by each ID and which IDs subsequently update the same parameters.
+Separate these effects in a validation-only diagnostic. Keep one
+common α and the original SGD recurrence. Use the same learned
+assignments and three permutations, split, seeds, rank, penalties,
+initial draws and 18 grouped epochs as above. Report epoch 18 as
+the endpoint and epoch 12 as a secondary check motivated by the
+observed crossover. Neither checkpoint is selected for deployment.
+
+For an assignment, start all four runs from the same model. Keep
+each group table shared (1) or copy its initial rows to separate
+IDs (0). The first index denotes user factors. The second denotes
+the item and implicit item factors together. In the latter control
+every distinct history item has multiplicity one, including when
+the same rating pair appears more than once. No new factors are
+sampled. Each copy is updated by the usual equation. These controls
+are excluded from model selection.
+
+For initial table C and label map g, copy C[g(j)] to row j.
+The explicit vectors seen by each user and item are unchanged.
+For a history H the sum of those copies is
+
+    Σ_{j∈H} C[g(j)] = Σ_c |{j∈H : g(j)=c}| C[c].
+
+Thus all four initial predictions coincide in real arithmetic. By
+the chain rule the data derivative of a tied row at this point is
+the sum of the derivatives of the corresponding copies. With m items
+from a group, a shared gradient contribution m v changes the history
+sum by m² v. Separate copies contribute m v in total. Shrinkage is
+applied once per touched row in either representation. Comparing
+the trajectories therefore measures the combined effect of tying,
+including exposure to regularization and the change in parameter
+count. It does not isolate a causal effect of semantic similarity.
+
+Let Rᵢⱼ denote clipped validation RMSE. Average each marginal change
+over the two orders of enabling sharing. Define
+
+    U = ((R₁₀ − R₀₀) + (R₁₁ − R₀₁)) / 2
+    I = ((R₀₁ − R₀₀) + (R₁₁ − R₁₀)) / 2
+    J = R₁₁ − R₁₀ − R₀₁ + R₀₀.
+
+Expansion gives U + I = R₁₁ − R₀₀. J measures how much either
+marginal changes when the other side is shared. Each term U and I
+already includes half this interaction. For any statistic X let
+ΔX be learned minus the mean over the three permutations within a
+seed. Then ΔR₁₁ = ΔR₀₀ + ΔU + ΔI. When neither side shares rows,
+only the assignment-dependent initialization remains. Average
+contrasts across the three seeds and report sample SD. A negative
+difference favors the first arm.
+
+Require finite values, initial raw score differences at most 1e−12,
+and exact reproduction of all 216 previously recorded positive-α
+RMSEs for the fully shared arm. Use an independent per-rating gradient
+on a repeated-pair fixture and check both the initial identity and the
+first update for each arm at float64 tolerance 2e−12. Require each
+contrast decomposition to close within 1e−14. No significance claims.
+
+Run `python -m scripts.check_sharing` on a clean native build, with
+the same library limits and single pinned CPU. The script emits CSV
+for every epoch, checks the shared trajectory against the earlier
+measurements and uses an independent stable sort for the user order.
+The [unit tests](../../tests/unit/test_cluster_control.py) use a
+separate derivative calculation, including three distinct history
+items assigned to one cluster and a repeated user–item pair.
