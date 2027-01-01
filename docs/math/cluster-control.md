@@ -163,3 +163,45 @@ measurements and uses an independent stable sort for the user order.
 The [unit tests](../../tests/unit/test_cluster_control.py) use a
 separate derivative calculation, including three distinct history
 items assigned to one cluster and a repeated user–item pair.
+
+### Sharing results on 100K
+
+At `f4d3afb`, all 48 trajectories passed the initial check. All
+216 shared validation scores matched the original curves exactly.
+The [two checkpoints](../cluster-sharing-100k.csv) give every cell
+by assignment and seed. The 216 decompositions also agreed with
+the separate calculation (main effect relative to R₀₀ plus half
+the interaction) within 1e−14.
+
+| Epoch | Assignment | R₀₀ | R₀₁ | R₁₀ | R₁₁ | R₁₁ − R₀₀ |
+|---|---|---:|---:|---:|---:|---:|
+| 12 | Learned | 0.911489 | 0.910817 | 0.911238 | 0.910583 | −0.000906 |
+| 12 | Permuted | 0.911521 | 0.911563 | 0.911554 | 0.911596 | +0.000074 |
+| 18 | Learned | 0.910558 | 0.910055 | 0.910484 | 0.910006 | −0.000552 |
+| 18 | Permuted | 0.910593 | 0.910654 | 0.910656 | 0.910717 | +0.000125 |
+
+The first three rows below add to the fourth before rounding. Each
+column uses the three within-seed contrasts. SD measures variation
+across training seeds, conditional on this split.
+
+| Learned minus permuted | Epoch 12 mean | SD | Epoch 18 mean | SD |
+|---|---:|---:|---:|---:|
+| Assignment-dependent start ΔR₀₀ | −0.000032 | 0.000053 | −0.000034 | 0.000158 |
+| User sharing ΔU | −0.000275 | 0.000006 | −0.000125 | 0.000115 |
+| Item and implicit sharing ΔI | −0.000706 | 0.000179 | −0.000552 | 0.000297 |
+| Total ΔR₁₁ | −0.001013 | 0.000214 | −0.000711 | 0.000278 |
+| Interaction ΔJ, already allocated | +0.000017 | 0.000003 | +0.000024 | 0.000005 |
+
+At epoch 18, item and implicit sharing account for 77.6% of the
+**mean learned-versus-permuted gap** under this allocation. The
+corresponding fraction is 69.7% at epoch 12. Both ΔI and ΔU favor
+the learned labels for every seed at both checkpoints. At epoch 18
+the absolute effect U within learned assignments changes sign across
+seeds. The relative advantage over random assignments can reflect
+damage from random sharing as well as a gain from learned sharing.
+
+The denominator is the 0.000711 RMSE gap to permutation at epoch 18,
+not the much larger gap to zero α. Explicit and implicit item rows
+were switched together. This experiment cannot distinguish their
+individual effects, infer an optimal weight or establish transfer
+to a larger release. All fits used the single original α = 0.08.
