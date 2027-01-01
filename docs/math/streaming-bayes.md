@@ -916,3 +916,19 @@ the prior runs exactly. Each pair of encodings had different clipped
 score hashes but identical validation RMSE. These single observations
 measure the first sweep. They cannot establish a full-chain memory
 bound or justify changing the reference encoding.
+
+### Interrupted 32M comparison
+
+At `ea16abc` the 32M CSR worker completed on the same laptop with
+a peak of 4,965,584 KiB (5.085 GB) at both checkpoints. Its clipped
+prediction hash and validation RMSE (0.9442564320810111) matched
+`4b7d98a` exactly. The native scorer differed by at most 9.77e−15
+over 3,200,020 validation rows.
+
+During the block fit, host available memory fell to 4,726,220 KiB,
+below the local reserve of 5,100,000 KiB. The guard terminated the
+service after 587.386 s elapsed and 488.595 CPU seconds, with zero
+swap used by the service. Only the completed CSR worker appears in
+the CSV. No block peak, paired reduction or parameter comparison is
+available from this attempt. Repeat both workers together to compare
+the in-memory draws.
