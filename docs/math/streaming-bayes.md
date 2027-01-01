@@ -560,3 +560,21 @@ Time training CSR construction and the fit call separately, once.
 The latter includes myFM setup, conversion, one sweep and storage.
 Do not interpret it as a steady-state sweep time. Use one pinned
 CPU and at most 6 GB without swap. Do not retain predictions on disk.
+
+At `e825d25`, run `python -m scripts.benchmark_blocks --draw ml32m`
+on U300 CPU 1. Both clipped hashes above were reproduced. Across
+3,200,020 validation pairs the largest absolute difference before and
+after clipping was 9.77e−15 or less. Both clipped RMSEs were exactly
+0.9442564320810111. The unequal hashes reflect differences within
+the numerical tolerance. One draw is insufficient for a quality claim.
+
+Training CSR construction took 2.071 CPU seconds. Fitting with one
+sweep took 176.908 CPU seconds. In the [paired measurements](../draw-timings.csv)
+median wall / CPU times for prediction in milliseconds were
+5041.86 / 4900.57 for myFM and 863.31 / 831.79 for the native scorer.
+The paired wall ratio was 0.1754 [0.1478, 0.2021], a median reduction
+of 82.5%. All pairs passed. Load ranged from 13.38 to 14.73 and
+process peak RSS was 5055.91 MiB. The service used no swap.
+These measurements isolate scoring one resident draw. The fit call
+dominates this workload even with the original scorer. Its setup and
+sampling costs require separate investigation on longer chains.
