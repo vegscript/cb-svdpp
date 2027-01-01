@@ -205,3 +205,45 @@ not the much larger gap to zero α. Explicit and implicit item rows
 were switched together. This experiment cannot distinguish their
 individual effects, infer an optimal weight or establish transfer
 to a larger release. All fits used the single original α = 0.08.
+
+## Separating explicit item factors and implicit feedback
+
+Retain the preceding 100K protocol, three seeds, four assignments per
+seed and checkpoints at epochs 12 and 18. Keep α = 0.08 throughout.
+Use a third binary switch. R(u,q,y) denotes validation RMSE for user
+factors P, explicit item factors Q and implicit history factors Y,
+in that order. A zero gives each entity its own copy of the group's
+initial row. A one shares updates. Q uses the target item's row,
+while Y uses the rows of all distinct items in the user's history.
+Either table can therefore be copied independently in the diagnostic.
+The two tables have equal allocated height in the native kernel.
+When their numbers of active rows differ, fill the unused tail of the
+smaller table with zeros. No ID or history may reference that tail.
+Do not export these diagnostic states as fitted models.
+
+For u = 0,1 define the explicit contribution
+
+    Q(u) = [(R(u,1,0) − R(u,0,0)) + (R(u,1,1) − R(u,0,1))] / 2.
+
+Exchange the last two indices to obtain Y(u). Average over u to get
+Q and Y. Adding the two equations cancels the intermediate cells,
+so Q + Y equals the earlier item contribution I exactly. Keep U from
+the two-switch analysis. This averages the four orders UQY, UYQ,
+QYU and YQU, keeping both item switches adjacent. For each seed report
+learned minus mean permuted. The paired identity is now
+
+    ΔR(1,1,1) = ΔR(0,0,0) + ΔU + ΔQ + ΔY.
+
+As a sensitivity check, average the marginal changes over all six
+orders as well. A pure three-way interaction receives weights
+(1/2, 1/4, 1/4) in the grouped calculation and (1/3, 1/3, 1/3)
+in the unrestricted calculation. Terms involving one or two switches
+have identical allocations because each pair occurs in either order
+equally often. Report the largest change in the mean contributions.
+
+Before measurement, compare each of the eight cases with the independent
+float64 gradient over repeated items and user revisits (absolute error
+≤ 2e−12). Require initial raw predictions to agree to 1e−12, finite
+updates, exact replay of all 864 previously measured cells and agreement
+with direct path enumeration to 1e−14. These are exploratory controls
+on the development split. No profile selection or test predictions.
