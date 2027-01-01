@@ -545,3 +545,50 @@ when F=1 and E=3 using the average. Verify the total again by summing
 over individual profiles. This extrapolation cannot determine search
 feasibility on another host, measure model quality or demonstrate a
 speedup from changing SGD order. No test access.
+
+### Measured components and projected totals
+
+On U300 CPU 1 at `44098a8`, the 51 original trials reduced to 19
+groups. The [observations](../sgd-cost.csv) give the first index
+within each family, the number of fits and epochs it represents,
+the three cumulative CPU times and their validation components in
+seconds. Child CPU includes launch, loading, splitting, verification,
+the final replay and teardown. It is measured in microseconds via
+`scripts.screen.child_cpu_us` around a single child.
+
+To reproduce each row, let m be its method and i its first index.
+Set `p = asdict(replace(screening_trials(m)[i], epochs=3))` using
+`scripts.profile_models.screening_trials` and Python's dataclasses.
+Run `python -m scripts.profile_models ml1m METHOD --curve --overrides JSON`
+in a clean process with METHOD=m and JSON equal to `json.dumps(p)`.
+The names `through1_cpu_s` and `validation1_cpu_s` denote
+`curve[0].cpu_s` and `curve[0].validation_cpu_s` respectively.
+Validation includes gathering rows, preparing factors, computing
+predictions, clipping and computing RMSE. Construction includes
+train-only factor estimation and both k-means calls for CB.
+Other costs below are the difference P − C₃ per fit.
+
+| Projected CPU s | Construction | Training | Validation | Other | Total | Hours | Later increment range (h) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| SVD++ | 0.01 | 1185.95 | 36.17 | 39.36 | 1261.47 | 0.350 | 0.336–0.365 |
+| CB-SVD++ | 379.27 | 1589.58 | 63.84 | 60.81 | 2093.50 | 0.582 | 0.544–0.619 |
+
+The 19 measured children consumed 81.79 CPU seconds for SVD++ and
+277.66 for CB. The service peaked at 583.9 MiB with no swap.
+Identical induction settings reproduced both assignment hashes in
+every group. Summation over the individual profiles and an independent
+calculation on group counts agree to better than 1e−8 seconds.
+The range uses the smaller and larger later increment in each group.
+It is a sensitivity calculation, not a confidence interval.
+
+The two rating-order profiles account for 7.4% of SVD++ epochs and
+5.1% of CB epochs. They account for 96.1% and 94.4% of individual
+history visits in one direction, respectively, and an estimated
+64.7% and 48.4% of CPU charges including setup. At rank 96, the
+two later increments through validation averaged 17.655 s and
+0.640 s for SVD++ in rating and user order. For CB they averaged
+19.519 s and 0.643 s. Construction for the grouped CB probe alone
+took 11.354 s. These single observations do not compare optimizers
+at equal accuracy. Unlike the [Gibbs scenario](streaming-bayes.md#observations-by-rank),
+these totals include process startup and scoring. Neither scenario
+sets the actual release budget.
