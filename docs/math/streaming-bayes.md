@@ -599,3 +599,30 @@ The validation matrix is resident in both cases. This tests whether
 the earlier timing result survives seven additional sweeps at fixed
 size. Neither subtract timings from different sessions to estimate
 a per-sweep cost nor use these runs to select a posterior predictor.
+
+The separate correctness check used `BayesianTrial(iterations=8,
+retained=8)` and the [benchmark's two fit calls](../../scripts/benchmark_blocks.py)
+with `n_kept_samples=8`. Compare each pair of stored draws via
+`w0`, `w`, `V` and `predict_score(design(validation), [])`.
+For k = 1 to 4, average the raw predictions from iterations 5 to
+4+k and clip to [1,5] for RMSE. The maximum absolute differences
+were below 8.89e−16 for the intercept, 3.11e−15 for biases, 1.73e−15
+for factors, 6.22e−15 for predictions and 1.12e−16 for prefix RMSE.
+The last four CSR score vectors matched the earlier stored-model
+check exactly. The four-draw validation RMSE was 0.908028031 in both
+representations. These short chains check implementation differences.
+
+At `08de8f7` on U300 CPU 1, all [pairs](../relation-timings.csv)
+reproduced the final score hashes from that independent fit with a
+maximum absolute difference of 6.22e−15 or less between arms. Median
+wall / CPU time was 20.348 / 19.402 s for CSR and 13.473 / 12.564 s
+for blocks. The median paired wall ratio was 0.6476 with 95% bootstrap
+interval [0.6218, 0.6870]. Load ranged from 9.62 to 13.70. Combined
+peak RSS was 403.47 MiB. No pairs failed.
+
+The 35.2% paired reduction passes the timing rule. At both tested
+lengths the blocks were faster on 1M and slower on 100K. The 1M
+advantage persists beyond the first sweep. This comparison still
+cannot establish the time or numerical agreement of a complete
+reference chain, or performance at 20M and 32M. Keep CSR as the
+reference until those checks are available.

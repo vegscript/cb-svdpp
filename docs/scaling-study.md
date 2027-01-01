@@ -110,6 +110,15 @@ offers a ratings-only file for 233.1 million reviews. The release page
 did not establish permission for the intended public project. Neither
 release was downloaded or used.
 
+The [2023 Amazon release](https://amazon-reviews-2023.github.io/main.html)
+also contains explicit ratings. In the [publisher's response on
+licensing](https://huggingface.co/datasets/McAuley-Lab/Amazon-Reviews-2023/discussions/1)
+the lab says it cannot grant a dataset license. Its response to a
+separate thesis request does not establish permission for this project.
+[MovieLens 1B](https://grouplens.org/datasets/movielens/movielens-1b/)
+is a synthetic expansion of 20M and would only support a load test.
+Neither dataset was downloaded.
+
 ## Search and controls
 
 Start from the [previous profiles](../configs/experiments/classic-confirmation.json).
