@@ -247,3 +247,42 @@ float64 gradient over repeated items and user revisits (absolute error
 updates, exact replay of all 864 previously measured cells and agreement
 with direct path enumeration to 1e−14. These are exploratory controls
 on the development split. No profile selection or test predictions.
+
+### Which item table accounts for the gap?
+
+At `dbda056` run `python -m scripts.check_sharing --separate-items` under
+the same single-core limits. All 96 trajectories passed the initial
+prediction check. The four settings with Q and Y switched together
+reproduced all 864 earlier RMSEs exactly over the 18 epochs. Direct
+enumeration of marginal changes along the four grouped paths agreed
+with the formulas to within 2e−17. Including the two other paths changed
+the largest mean contrast by 5.48e−8 at epoch 12 and 1.03e−7 at epoch 18.
+
+Join the [four mixed settings](../cluster-sharing-items-100k.csv) to the
+[earlier four](../cluster-sharing-100k.csv) on seed, assignment and epoch.
+The earlier r00, r01, r10 and r11 correspond to r000, r011, r100 and r111.
+The new item and implicit columns give Q and Y. Their sum recovers the
+earlier item column. The table shows paired RMSE differences and sample
+standard deviations across three training seeds.
+
+| Learned minus permuted | Epoch 12 mean | SD | Epoch 18 mean | SD |
+|---|---:|---:|---:|---:|
+| Starting values ΔR(0,0,0) | −0.000032 | 0.000053 | −0.000034 | 0.000158 |
+| User ΔU | −0.000275 | 0.000006 | −0.000125 | 0.000115 |
+| Target item ΔQ | −0.000693 | 0.000160 | −0.000548 | 0.000278 |
+| Implicit history ΔY | −0.000013 | 0.000020 | −0.000004 | 0.000019 |
+| Total ΔR(1,1,1) | −0.001013 | 0.000214 | −0.000711 | 0.000278 |
+
+The target-item contrast favored learned labels at both checkpoints
+for every seed. It accounted for 68.4% of the mean gap at epoch 12
+and 77.1% at epoch 18. At epoch 18 sharing target rows reduced mean
+RMSE by 0.000526 with learned labels and increased it by 0.000022
+with permuted labels, averaging over the four paths.
+
+Sharing history rows increased mean RMSE in both cases at epoch 18
+(+0.000036 learned, +0.000039 permuted). The paired difference changed
+sign across seeds at both checkpoints. Its small mean gives little
+evidence of a consistent benefit from the learned assignment for Y.
+Every arm still uses implicit feedback. This comparison cannot tell
+us what would happen if we removed it or changed α. The percentages
+refer only to this validation gap at fixed settings on one 100K split.

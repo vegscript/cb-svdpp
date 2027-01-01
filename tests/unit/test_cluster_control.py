@@ -110,3 +110,13 @@ def test_split_item_effects_match_the_four_ordered_paths():
                 contributions[axis] += cells[new] - cells[index]
                 index = new
         np.testing.assert_allclose(split_effects(*cells), contributions / 4, rtol=0, atol=1e-14)
+
+
+def test_separate_item_replay_preserves_the_original_four_trajectories():
+    from scripts.check_sharing import replay
+
+    model, data = fixture_model(0.08, "float64", 8, 0.03)
+    joint = list(replay(model, data, data, 3))
+    separate = np.array(list(replay(model, data, data, 3, separate=True)))
+    assert separate.shape == (3, 8)
+    np.testing.assert_array_equal(joint, separate[:, [0, 3, 4, 7]])
