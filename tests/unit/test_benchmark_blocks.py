@@ -109,3 +109,34 @@ def test_synthetic_retention_uses_registered_width_and_checks_the_posterior(tmp_
     assert run["payload_bytes"] == 64 * 8 * (1 + 20 * 33)
     peaks = run["peak_kib"]
     assert 0 < peaks["burn"] <= peaks["last"] <= peaks["fit"] <= peaks["predict"]
+
+
+def test_relation_chain_checks_each_draw_and_posterior_prefix(monkeypatch):
+    from scripts import check_relations
+    from scripts.classic_study import BayesianTrial
+
+    pytest.importorskip("myfm")
+    _, data = fixture_model(0.08, "float32", 32, 0.03)
+    train = data.subset(np.array([1, 3, 5, 0, 7, 4]), name="train")
+    valid = data.subset(np.array([6, 2]), name="validation")
+    trial = BayesianTrial(iterations=8, retained=4)
+    result = check_relations.check(train, valid, trial)
+    assert result["final_rmse"]["blocks"] == pytest.approx(result["final_rmse"]["csr"], abs=1e-12)
+    assert 5 <= result["maxima"]["mean"]["step"] <= 8
+    assert 5 <= result["maxima"]["rmse"]["step"] <= 8
+    assert set(result["maxima"]) == {
+        "csr",
+        "blocks",
+        "csr_last",
+        "blocks_last",
+        "intercept",
+        "biases",
+        "factors",
+        "raw",
+        "mean",
+        "rmse",
+    }
+    score = check_relations.score_draw
+    monkeypatch.setattr(check_relations, "score_draw", lambda *args: score(*args) + 1e-8)
+    with pytest.raises(ValueError, match="csr discrepancy"):
+        check_relations.check(train, valid, trial)
