@@ -218,3 +218,32 @@ def test_chunked_epoch_after_reload_is_bitwise_identical(tmp_path, dtype):
         model = CBSVDppRecommender.load(tmp_path / "part.npz")
     for name, value in expected.items():
         np.testing.assert_array_equal(getattr(model, name), value)
+
+
+def test_history_order_matches_each_row_for_all_short_partitions():
+    from itertools import combinations_with_replacement, product
+
+    for size in range(5):
+        for sequence in product(range(3), repeat=size):
+            items = np.array(sequence, dtype=np.int32)
+            for cuts in combinations_with_replacement(range(size + 1), 3):
+                ptr = np.array([0, *cuts, size], dtype=np.int64)
+                rows = (sequence[a:b] for a, b in zip(ptr[:-1], ptr[1:], strict=True))
+                if all(list(row) == sorted(set(row)) for row in rows):
+                    cb_svdpp._check_history_order(ptr, items)
+                else:
+                    with pytest.raises(ValueError, match="sorted unique"):
+                        cb_svdpp._check_history_order(ptr, items)
+
+
+@pytest.mark.parametrize("items", [[0, 0, 2], [0, 2, 1]])
+def test_reload_rejects_noncanonical_history(tmp_path, items):
+    model, _ = toy(repeats=3)
+    path = tmp_path / "model.npz"
+    model.save(path)
+    with np.load(path, allow_pickle=False) as archive:
+        fields = dict(archive)
+    fields["items"][:] = items
+    np.savez(path, **fields)
+    with pytest.raises(ValueError, match="sorted unique"):
+        CBSVDppRecommender.load(path)

@@ -28,6 +28,16 @@ from recsys_lab.metrics import rmse
 from recsys_lab.models.inference import build_user_context_cache, score_pairs
 
 
+def _check_history_order(ptr: np.ndarray, items: np.ndarray) -> None:
+    # Only adjacent items inside the same row must increase. Both endpoints
+    # are sentinels, so even repeated offsets for empty rows can be masked.
+    invalid = np.empty(len(items) + 1, dtype=bool)
+    np.less_equal(items[1:], items[:-1], out=invalid[1:-1])
+    invalid[ptr] = False
+    if invalid.any():
+        raise ValueError("expected sorted unique history items")
+
+
 @dataclass(frozen=True, slots=True)
 class CBSVDppConfig:
     latent_dim: int = 50
@@ -356,10 +366,7 @@ class CBSVDppRecommender:
         counts = np.diff(ptr)
         if np.any(counts > len(model.item_clusters)):
             raise ValueError("invalid history counts")
-        for start, end in zip(ptr[:-1], ptr[1:], strict=True):
-            row = items[start:end]
-            if np.any(row[1:] <= row[:-1]):
-                raise ValueError("expected sorted unique history items")
+        _check_history_order(ptr, items)
         norms = np.zeros(len(counts), dtype=model._parameter_dtype())
         np.divide(1.0, np.sqrt(counts), out=norms, where=counts > 0)
         model.user_histories = UserHistoryIndex(ptr, items, counts.astype(np.int32), norms)
