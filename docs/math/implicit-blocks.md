@@ -396,3 +396,50 @@ The remainder includes initialization, history construction,
 validation and checks inside the timer. Record the assignment and
 prediction hashes after timing. This is a feasibility check, separate
 from the full reference runs used to determine search allowances.
+
+Both checks passed on the laptop at `35c9c1b` with the same native
+binary. The split was resident before the total timer started.
+Each validation checkpoint covers 3,200,020 rows.
+
+| Model | Setup s | Epoch s | Other s | Total s | CPU s | Max RSS MiB | Group visits | Validation RMSE |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| SVD++ | <0.001 | 32.56 | 10.83 | 43.39 | 40.16 | 1626.40 | 200,948 | 0.822414059 |
+| CB-SVD++ | 86.24 | 30.29 | 10.46 | 126.99 | 119.61 | 2013.45 | 3,875,187 | 0.839244477 |
+
+CB setup accounted for 67.9% of this probe's wall time and reached
+the process peak RSS. The fraction depends on the number of induction
+steps, restarts and subsequent SGD epochs. These single observations
+do not establish a speed or quality ranking.
+
+```sh
+python -m scripts.profile_models ml32m svd --curve --overrides '{"epochs":1,"sgd_order":"user"}'
+python -m scripts.profile_models ml32m cb --curve --overrides '{"epochs":1,"sgd_order":"user","induction_epochs":1,"restarts":1}'
+```
+
+## Which induction outputs enter training?
+
+Let P and Q denote the train-only biased MF embeddings. With fixed
+random seeds the label vectors are k-means(P) and k-means(Q). CB
+builds the cluster histories from the training pairs and those
+labels. The induction model's in-sample predictions, training RMSE,
+cluster sizes and matrix of cluster-pair means are absent from this
+mapping and from every subsequent SGD step. Removing those summaries
+from the study driver therefore leaves the initial state, each update
+and every prediction unchanged by induction on the ordered steps.
+Keep the full artifact builder for callers that request these outputs.
+
+Before adopting this change, compare both routes with separate fits
+at fixed seeds and require byte-identical assignments, parameter
+arrays and validation predictions. Include repeated pairs and a
+noncontiguous training selection. Check that the labels-only route
+never builds training predictions or the cluster-pair table. Repeat
+the 32M one-epoch CB check with the same binary and require identical
+assignment and prediction hashes, history counts and validation RMSE.
+Report peak RSS separately in both processes.
+
+For a timing claim, compare only model construction through assignment
+on 100K and 1M split 1103. Use seed 1 and the one-epoch induction
+settings above, one CPU and fresh selections without cached columns.
+Include both k-means fits, numerical library calls and label checks.
+Verify both label arrays in every pair. Use the same two warmups,
+ten balanced pairs and paired confidence rule as for history construction.
