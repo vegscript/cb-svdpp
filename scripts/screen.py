@@ -6,14 +6,17 @@ import hashlib
 import json
 import os
 import resource
+import signal
 import subprocess
 import sys
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import asdict
 from pathlib import Path
 
 SEARCH_SECONDS = 12 * 3600
 ALLOWANCE = SEARCH_SECONDS // 2
 METHODS = ("svd", "cb", "bayes")
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 
 
 def balances(records, allowance_us=None):
@@ -35,6 +38,15 @@ def balances(records, allowance_us=None):
             or type(row["returncode"]) is not int
             or type(row["cpu_us"]) is not int
             or row["cpu_us"] <= 0
+            or (
+                "stop_signal" in row
+                and (
+                    type(row["stop_signal"]) is not int
+                    or row["stop_signal"] not in STOP_SIGNALS
+                    or row["returncode"] == 0
+                    or "sha256" in row
+                )
+            )
         ):
             raise ValueError(f"invalid accounting at {stem}")
         charged[name] += row["cpu_us"]
@@ -110,6 +122,44 @@ def planned_runs(records, allowance, plan):
             yield row, spec
 
 
+@contextmanager
+def _stop_guard():
+    """Keep the driver alive through accounting, even on a group-wide stop."""
+    stopped = None
+    target = None
+
+    def stop(signum, frame):
+        nonlocal stopped
+        stopped = stopped or signum
+        if target is not None:
+            # A pidfd cannot be redirected to a later process by PID reuse.
+            with suppress(ProcessLookupError):
+                signal.pidfd_send_signal(target, signal.SIGKILL)
+
+    def launch(command, stdout, stderr):
+        nonlocal target
+        with subprocess.Popen(command, stdout=stdout, stderr=stderr) as child:
+            try:
+                fd = os.pidfd_open(child.pid)
+            except OSError:
+                child.kill()
+                raise
+            try:
+                target = fd
+                if stopped is not None:  # Signal during spawn, before the handle was ready.
+                    stop(stopped, None)
+                code = child.wait()
+            finally:
+                target = None
+                os.close(fd)
+        return code, stopped
+
+    with ExitStack() as stack:
+        for sig in STOP_SIGNALS:
+            stack.callback(signal.signal, sig, signal.signal(sig, stop))
+        yield launch
+
+
 def attempt(root, method=None, index=None, command=None):
     root.mkdir(parents=True, exist_ok=True)
     with (root / "ledger.jsonl").open("a+") as ledger:
@@ -157,22 +207,28 @@ def attempt(root, method=None, index=None, command=None):
             raise ValueError(f"expected candidate {completed[method]}")
         stem = f"{len(history):03d}-{method}-{index}"
         record = dict(method=method, candidate=index, limit_s=limit, stem=stem, **extra)
-        pending = root / "pending.json"
-        with pending.open("x") as stream:
-            json.dump(record, stream)
-            stream.flush()
-            os.fsync(stream.fileno())
-        with (root / f"{stem}.json").open("xb") as out, (root / f"{stem}.log").open("xb") as err:
-            before = child_cpu_us()
-            run = subprocess.run(["prlimit", f"--cpu={limit}:{limit}", "--", *command], stdout=out, stderr=err)
-            record.update(cpu_us=child_cpu_us() - before, returncode=run.returncode)
-        if run.returncode == 0:
-            record["sha256"] = hashlib.sha256((root / f"{stem}.json").read_bytes()).hexdigest()
-        ledger.write(json.dumps(record) + "\n")
-        ledger.flush()
-        os.fsync(ledger.fileno())
-        pending.unlink()
-        return record
+        with _stop_guard() as launch:
+            pending = root / "pending.json"
+            with pending.open("x") as stream:
+                json.dump(record, stream)
+                stream.flush()
+                os.fsync(stream.fileno())
+            with (root / f"{stem}.json").open("xb") as out, (root / f"{stem}.log").open("xb") as err:
+                before = child_cpu_us()
+                code, stopped = launch(["prlimit", f"--cpu={limit}:{limit}", "--", *command], stdout=out, stderr=err)
+                record.update(cpu_us=child_cpu_us() - before, returncode=code)
+                if record["cpu_us"] <= 0:
+                    raise ValueError(f"missing CPU charge at {stem}")
+                if stopped is not None:
+                    record["stop_signal"] = stopped
+                    record["returncode"] = code or -stopped
+            if record["returncode"] == 0:
+                record["sha256"] = hashlib.sha256((root / f"{stem}.json").read_bytes()).hexdigest()
+            ledger.write(json.dumps(record) + "\n")
+            ledger.flush()
+            os.fsync(ledger.fileno())
+            pending.unlink()
+            return record
 
 
 def verified_result(root, record):

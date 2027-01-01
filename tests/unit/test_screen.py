@@ -1,5 +1,9 @@
 import json
+import os
+import signal
+import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -123,3 +127,66 @@ def test_audit_rejects_changed_files_and_unreconciled_charges(tmp_path):
     (tmp_path / "pending.json").touch()
     with pytest.raises(ValueError, match="unreconciled"):
         screen.audit(tmp_path)
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP])
+def test_stop_driver_charges_child_and_retries_same_candidate(tmp_path, sig):
+    child = """
+import os, sys, time
+print(os.getpid(), flush=True)
+os.kill(int(sys.argv[1]), int(sys.argv[2]))
+time.sleep(3)
+print("escaped")
+"""
+    driver = """
+import os, sys
+from pathlib import Path
+from scripts import screen
+screen.attempt(Path(sys.argv[1]), "cb", 0, [sys.executable, "-c", sys.argv[2], str(os.getpid()), sys.argv[3]])
+"""
+    subprocess.run([sys.executable, "-c", driver, str(tmp_path), child, str(int(sig))], check=True, timeout=15)
+    failed = json.loads((tmp_path / "ledger.jsonl").read_text())
+    pid = int((tmp_path / "000-cb-0.json").read_text())
+    assert not Path("/proc", str(pid)).exists()
+    assert failed["returncode"] == -signal.SIGKILL and failed["stop_signal"] == sig
+    assert failed["cpu_us"] > 0 and "sha256" not in failed
+    assert not (tmp_path / "pending.json").exists()
+    for change in (dict(returncode=0), dict(stop_signal=0), dict(sha256="invalid")):
+        with pytest.raises(ValueError, match="accounting"):
+            screen.balances([failed | change])
+    retry = fake_attempt(tmp_path, "cb", 0)
+    assert retry["stem"] == "001-cb-0" and retry["limit_s"] < failed["limit_s"]
+    report = screen.audit(tmp_path)["families"]["cb"]
+    assert report["charged_us"] == failed["cpu_us"] + retry["cpu_us"]
+    assert [row["candidate"] for row in report["ranked"]] == [0]
+
+
+def test_stop_before_child_handle_is_ready(tmp_path, monkeypatch):
+    original = os.pidfd_open
+    handlers = {sig: signal.getsignal(sig) for sig in screen.STOP_SIGNALS}
+
+    def interrupt(pid):
+        fd = original(pid)
+        signal.raise_signal(signal.SIGTERM)
+        return fd
+
+    monkeypatch.setattr(os, "pidfd_open", interrupt)
+    record = screen.attempt(tmp_path, "svd", 0, [sys.executable, "-c", "import time; time.sleep(3)"])
+    assert record["returncode"] == -signal.SIGKILL and record["stop_signal"] == signal.SIGTERM
+    assert all(signal.getsignal(sig) == handler for sig, handler in handlers.items())
+
+
+def test_unavailable_process_handle_blocks_retry(tmp_path, monkeypatch):
+    def unavailable(pid):
+        nonlocal child
+        child = pid
+        raise OSError("pidfd unavailable")
+
+    child = None
+    monkeypatch.setattr(os, "pidfd_open", unavailable)
+    with pytest.raises(OSError, match="pidfd unavailable"):
+        screen.attempt(tmp_path, "svd", 0, [sys.executable, "-c", "import time; time.sleep(3)"])
+    assert child is not None and not Path("/proc", str(child)).exists()
+    assert not (tmp_path / "ledger.jsonl").read_text()
+    with pytest.raises(ValueError, match="unreconciled"):
+        screen.attempt(tmp_path, "svd", 0, [])

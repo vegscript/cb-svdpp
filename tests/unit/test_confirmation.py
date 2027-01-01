@@ -1,5 +1,6 @@
 import json
 import subprocess
+from contextlib import nullcontext
 from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
@@ -261,16 +262,16 @@ def test_search_replays_every_attempt_and_binds_the_original_plan(tmp_path, monk
     def fit(cmd, stdout, stderr):
         run = next(calls)
         if run is None:
-            return SimpleNamespace(returncode=1)
+            return 1, None
         assert cmd[cmd.index("ml32m") + 1] == run["method"]
         assert int(cmd[cmd.index("--seed") + 1]) == run["seed"]
         assert json.loads(cmd[-1]) == run["trial"]
         stdout.write(
             json.dumps({**run, "cpu_s": 5, "curve": [dict(p, cpu_s=p["step"] / 10) for p in run["curve"]]}).encode()
         )
-        return SimpleNamespace(returncode=0)
+        return 0, None
 
-    monkeypatch.setattr(screen.subprocess, "run", fit)
+    monkeypatch.setattr(screen, "_stop_guard", lambda: nullcontext(fit))
     assert screen.attempt(root)["returncode"] == 1
     assert screen.attempt(root)["limit_s"] == 90
     for invalid in ([plan[1]], [plan[0], plan[0]], [plan[0], plan[2]]):
