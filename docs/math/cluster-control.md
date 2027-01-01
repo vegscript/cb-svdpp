@@ -312,3 +312,47 @@ L − Z = (L − P) + (P − Z) within each seed. Check closure within
 1e−14. Only L − P holds the factor weights and group counts fixed.
 Report P − Z to show how much of the fixed-epoch gap persists with
 shuffled labels. This validation analysis makes no test or timing claim.
+
+### MovieLens 1M results
+
+At `13058be`, run the [same commands](#development-check) with
+`ml1m`, a fresh output directory and
+`--overrides '{"sgd_order":"user","epochs":23}'`. The 21 fits on
+U300 CPU 1 passed all checks. All 138 learned and zero-weight
+validation errors reproduced the earlier runs exactly. With α = 0,
+all three assignments per seed gave identical individual parameter
+hashes at every epoch and matching final raw predictions.
+The [full curves](../cluster-control-1m.csv) include all permutations.
+
+At epoch 18, L, P and Z are learned, mean permuted and zero-weight
+RMSE. Differences use unrounded values.
+
+| Seed | L | P | Z | L − P | P − Z | L − Z |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 0.836969 | 0.839013 | 0.839851 | −0.002043 | −0.000839 | −0.002882 |
+| 3 | 0.837638 | 0.839711 | 0.840389 | −0.002072 | −0.000679 | −0.002751 |
+| 7 | 0.837220 | 0.839050 | 0.839623 | −0.001830 | −0.000573 | −0.002403 |
+| Mean | 0.837276 | 0.839258 | 0.839954 | −0.001982 | −0.000697 | −0.002679 |
+| Seed SD | 0.000338 | 0.000393 | 0.000394 | 0.000132 | 0.000134 | 0.000247 |
+
+| Epoch | Mean L − P | SD | Mean P − Z | SD | Mean L − Z | SD |
+|---|---:|---:|---:|---:|---:|---:|
+| 13 | −0.002683 | 0.000100 | +0.005046 | 0.000055 | +0.002362 | 0.000085 |
+| 18 | −0.001982 | 0.000132 | −0.000697 | 0.000134 | −0.002679 | 0.000247 |
+| 23 | −0.001426 | 0.000042 | −0.006830 | 0.000243 | −0.008256 | 0.000237 |
+
+At epoch 18, learned labels beat the mean of the three permutations
+on each seed and all nine individual permutations. The direction
+replicates the 100K result. The gap to permutations was 0.001982
+on 1M and 0.000711 on 100K. These releases differ in more than size
+and can share ratings. This comparison cannot establish a scaling law.
+
+The same nine comparisons favored learned labels at each secondary
+checkpoint. Yet at 13, even learned labels trailed the zero-weight
+model. By 23, the learned advantage over shuffled labels had shrunk
+while the gap to zero had grown. The zero curve deteriorated faster.
+Thus the large late advantage over zero gives a misleading estimate
+of the value of learning the assignment. All 69 decompositions
+closed within 1e−14, including when averaging the three paired
+differences directly. The means include seed 1, whereas the earlier
+stopping comparison reports only seeds 3 and 7 after selection.
