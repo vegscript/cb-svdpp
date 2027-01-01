@@ -473,6 +473,29 @@ the selection record. The digest detects changes relative to that
 record. A partial list remains exploratory even if it has a clear
 leader. The report reads no rating arrays.
 
+### Stopping a search attempt
+
+On Linux, a signal to the search driver alone can leave its training
+child running after the ledger lock is released. Reproduce this with
+a short-lived child that reports readiness, waits and writes a marker.
+Record whether the marker appears and whether a charge is durable.
+Only use private test directories and disposable children.
+
+For SIGTERM, SIGINT and SIGHUP during a fit, stop only that driver's
+single training child, wait for its exit and record the interruption
+with its measured CPU charge. Retain the partial files. Require no
+surviving child, no success digest, no advancement and no pending
+marker after a successful ledger flush. A retry of the same candidate
+must use a fresh attempt ID and the reduced CPU allowance. Do not
+combine partial runs into an uninterrupted validation curve.
+
+If C is the previous charge and c the observed child CPU increment,
+the next balance is C+c regardless of exit status. Only a completed
+success changes the candidate count. The lock must cover shutdown
+and the durable ledger entry before another attempt can start.
+A driver killed with SIGKILL cannot run cleanup. Preserve the pending
+marker and require reconciliation in this case.
+
 ### Checking a finalist's stopping step
 
 For a fixed candidate let t be the first minimum of (validation RMSE,
