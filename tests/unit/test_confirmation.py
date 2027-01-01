@@ -161,14 +161,24 @@ def test_common_draws_match_separate_families_and_reject_swapped_outputs(tmp_pat
     budgets = {m: {str(t): dict(profile=i) for t in BUDGETS} for i, m in enumerate(methods[:3])}
     budgets["svd"]["60"] = dict(profile=3)
     budgets["bayes"]["60"] = None
+    times = [
+        dict(candidate=i, method=m, reached=hit, seconds=t)
+        for i, (m, hit, t) in enumerate(
+            [("svd", True, 26), ("cb", True, 27), ("bayes", False, 8), ("svd", False, 3), ("svd", True, 18)]
+        )
+    ]
     frozen = dict(
+        allowance=dict(per_family_cpu_s=100),
+        completed=dict(svd=5, cb=3, bayes=3),
+        charged_us=dict(svd=83_000_001, cb=79_000_000, bayes=26_000_000),
         selection=dict(
-            context=dict(dataset="ml32m"),
+            context=dict(dataset="ml32m", split_seed=2909),
+            time_to_target=dict(rmse=0.9, candidates=times),
             profiles=[dict(method=m) for m in methods],
             quality=quality,
             gibbs_checks=[dict(candidate=2, step=64, stable=False)],
             deadlines=budgets,
-        )
+        ),
     )
     rng = np.random.default_rng(42)
     matrices = (
@@ -193,6 +203,13 @@ def test_common_draws_match_separate_families_and_reject_swapped_outputs(tmp_pat
             np.save(path / "errors.npy", values)
             (path / "result.json").write_text(json.dumps(record))
     report = summarize(tmp_path, frozen, 2909, target, draws=131)
+    search = report["validation_search"]
+    assert search["split"] == 2909 and search["target_rmse"] == 0.9 and search["per_family_cpu_s"] == 100
+    assert search["methods"]["svd"] == dict(
+        fastest_hit_s=18, candidates=[times[0], times[3], times[4]], completed_fits=5, charged_cpu_us=83_000_001
+    )
+    assert search["methods"]["bayes"]["fastest_hit_s"] is None
+    assert search["methods"]["bayes"]["candidates"] == [times[2]]
     assert report["quality"]["winner"] == "cb"
     assert report["quality"]["validation"] == quality
     assert report["validation_gibbs_checks"] == frozen["selection"]["gibbs_checks"]

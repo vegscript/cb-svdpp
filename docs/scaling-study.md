@@ -770,6 +770,32 @@ reproduced the five-seed coordinates and exhaustive pairwise dominance
 recovered both reported frontiers. The synthetic runtime and memory
 measurements have no bearing on the ranking of the MovieLens models.
 
+### Time to target and search cost
+
+Both split reports carry the same `validation_search` from the primary
+split. For each seed-1 candidate, take the earliest validation time
+with RMSE at most the control target. If there is no hit, retain the
+elapsed time at termination with `reached=false`. The family minimum
+`fastest_hit_s` considers hits only and is null if all runs missed.
+This is the best observed time for one fit selected retrospectively.
+A larger search can increase the chance of a fast hit.
+
+Compare it alongside the common allowance in CPU seconds, the count
+of completed fits across seeds and the full ledger charge in CPU
+microseconds, including failed attempts. Reference calibration and
+confirmation are separate. Count the search once across both reports.
+
+Direct scans of the five seed-1 curves in the 100K panel above gave
+the same times and flags for every candidate. At target RMSE 0.910012
+(rounded), the fastest SVD++ hit took 1.003 s and CB took 3.239 s.
+The single Bayesian candidate missed. The fastest hit can precede
+the step with the lowest error at the deadline.
+
+A separate synthetic replay on 5,000 ratings verified both reports
+against the three original seed-1 curves and the sum of all nine
+ledger entries by family. Both reports preserved the primary times
+and charges exactly across 15 confirmation fits per split.
+
 ### Memory check for paired comparisons
 
 Load one residual vector per method and seed, reduce it to per-user

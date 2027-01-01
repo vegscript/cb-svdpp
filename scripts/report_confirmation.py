@@ -26,6 +26,28 @@ def winner(pairs):
     return next((name for name, count in wins.items() if count == 2), None)
 
 
+def validation_search(frozen):
+    """Keep per-fit elapsed times distinct from the total CPU charge for finding the fits."""
+    selection = frozen["selection"]
+    target = selection["time_to_target"]
+    methods = {}
+    for method, charge in frozen["charged_us"].items():
+        rows = [r for r in target["candidates"] if r["method"] == method]
+        methods[method] = dict(
+            fastest_hit_s=min((r["seconds"] for r in rows if r["reached"]), default=None),
+            candidates=rows,
+            completed_fits=frozen["completed"][method],
+            charged_cpu_us=charge,
+        )
+    return dict(
+        dataset=selection["context"]["dataset"],
+        split=selection["context"]["split_seed"],
+        target_rmse=target["rmse"],
+        per_family_cpu_s=frozen["allowance"]["per_family_cpu_s"],
+        methods=methods,
+    )
+
+
 def summarize(root, frozen, split_seed, test, *, draws=30000):
     selection = frozen["selection"]
     profiles = selection["profiles"]
@@ -89,6 +111,7 @@ def summarize(root, frozen, split_seed, test, *, draws=30000):
         profiles=results,
         frontier=frontier([result["cost"] for result in results]),
         quality=dict(validation=selection["quality"], **compare(selection["quality"], primary)),
+        validation_search=validation_search(frozen),
         validation_gibbs_checks=selection["gibbs_checks"],
         deadlines=deadlines,
     )
