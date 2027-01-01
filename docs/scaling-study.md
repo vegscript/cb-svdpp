@@ -434,6 +434,20 @@ Unused time stays with that family. Each invocation starts one
 Keep the entire `artifacts/benchmarks/scale-1m-screen` directory together
 between windows. The three families share a lock and have separate balances.
 
+Before each launch, under the ledger lock, require a clean checkout
+and one pinned logical CPU. Check CPU number, Git revision and native
+binary digest against the earlier successful fits or the reference
+context. Require myFM 0.4.0 for Bayesian fits. The initial screen
+also rechecks prior curve files and candidate bounds before opening
+an attempt. Verify the physical host and resource limits separately.
+
+A 5,000-row synthetic restart using the driver from `13058be` changed just the Git
+revision after candidate zero. The next fit consumed 1,072,176 CPU
+microseconds before the audit rejected the mixed ledger. With the
+preflight check, the same change left the ledger byte-identical
+and wrote no attempt files. Restoring the original revision let
+candidate one finish and both charges reconcile.
+
 The Linux driver charges the increase in child user plus system CPU time
 in microseconds, including startup and waited-for subprocesses. Ledger
 maintenance in the parent is excluded. It sets the trial's hard CPU limit

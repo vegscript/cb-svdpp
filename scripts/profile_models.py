@@ -179,6 +179,20 @@ def screening_trials(method):
     return [control] + [replace(control, **(plan["sgd_base"] | row)) for row in changes]
 
 
+def execution_context():
+    """Bind the binary, pinned CPU and clean source tree before training."""
+    cpus = os.sched_getaffinity(0)
+    if len(cpus) != 1:
+        raise ValueError("pin the reference process to one logical CPU")
+    if subprocess.check_output(["git", "status", "--porcelain"]):
+        raise ValueError("use a clean checkout for measurements")
+    return dict(
+        cpu=next(iter(cpus)),
+        revision=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+        extension=fingerprint(np.fromfile(_native.__file__, dtype=np.uint8)),
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dataset", choices=["ml100k", "ml1m", "ml10m", "ml20m", "ml32m"])
@@ -197,11 +211,7 @@ def main():
         not (args.curve or args.ablation) and (args.overrides or args.seed != 1)
     ):
         parser.error("seed changes and JSON profile overrides require --curve or --ablation")
-    if len(os.sched_getaffinity(0)) != 1:
-        parser.error("pin the reference process to one logical CPU")
-    if subprocess.check_output(["git", "status", "--porcelain"]):
-        parser.error("use a clean checkout for measurements")
-    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    context = execution_context()
     profiles = json.loads(Path("configs/experiments/classic-confirmation.json").read_text())
     if args.candidate is not None:
         candidates = screening_trials(args.method)
@@ -238,9 +248,7 @@ def main():
         candidate=args.candidate,
         dataset=data.name,
         split_seed=split_seed,
-        cpu=next(iter(os.sched_getaffinity(0))),
-        revision=revision,
-        extension=fingerprint(np.fromfile(_native.__file__, dtype=np.uint8)),
+        **context,
         myfm=version("myfm") if args.method == "bayes" else None,
         input_hashes=hashes,
         verify_s=verified - partitioned,

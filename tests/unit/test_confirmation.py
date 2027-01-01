@@ -256,8 +256,10 @@ def test_search_replays_every_attempt_and_binds_the_original_plan(tmp_path, monk
     plan = [{k: run[k] for k in ("method", "trial", "seed")} for run in curves]
     path = root / "plan.json"
     path.write_text(json.dumps(plan[:2]))
-    monkeypatch.setattr(screen.os, "sched_getaffinity", lambda _: {1})
-    monkeypatch.setattr(screen.subprocess, "check_output", lambda *a, **k: "rev")
+    monkeypatch.setattr(
+        "scripts.profile_models.execution_context", lambda: dict(cpu=1, revision="rev", extension="bin")
+    )
+    monkeypatch.setattr(screen, "version", lambda _: "0.4.0")
     ticks = iter(i * 6_000_000 for i in range(2 * (len(plan) + 1)))
     monkeypatch.setattr(screen, "child_cpu_us", lambda: next(ticks))
     calls = iter([None, *curves])

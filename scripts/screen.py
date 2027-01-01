@@ -11,6 +11,7 @@ import subprocess
 import sys
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import asdict
+from importlib.metadata import version
 from pathlib import Path
 
 SEARCH_SECONDS = 12 * 3600
@@ -181,7 +182,7 @@ def attempt(root, method=None, index=None, command=None):
         extra = {}
         allowance_us = ALLOWANCE * 1_000_000
         screen_attempts = 0
-        if command is None:
+        if method is None:
             from scripts.select_profiles import digest
 
             allowance, plan, _ = search_inputs(root, history)
@@ -194,25 +195,26 @@ def attempt(root, method=None, index=None, command=None):
             extra = dict(planned=len(plan), plan_sha256=digest([allowance, plan]))
             allowance_us = int(allowance["per_family_cpu_s"] * 1_000_000)
             context = allowance["context"]
-            if (
-                os.sched_getaffinity(0) != {context["cpu"]}
-                or subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != context["revision"]
-            ):
-                raise ValueError("search requires the reference CPU and revision")
-            command = [
-                sys.executable,
-                "-m",
-                "scripts.profile_models",
-                context["dataset"],
-                method,
-                "--curve",
-                "--seed",
-                str(spec["seed"]),
-                "--overrides",
-                json.dumps(spec["trial"]),
-            ]
+            dataset = context["dataset"]
+            options = ["--seed", str(spec["seed"]), "--overrides", json.dumps(spec["trial"])]
         elif any("planned" in row for row in history):
             raise ValueError("initial screen already closed")
+        elif command is None:
+            report, _ = screen_results(root, history)
+            if not 0 <= index < report["families"][method]["planned"]:
+                raise ValueError("unknown screening candidate")
+            context = report["context"]
+            dataset = "ml1m"
+            options = ["--candidate", str(index)]
+        if command is None:
+            from scripts.profile_models import execution_context
+
+            current = execution_context()
+            if context and any(context[k] != value for k, value in current.items()):
+                raise ValueError("search environment differs from earlier fits")
+            if method == "bayes" and version("myfm") != "0.4.0":
+                raise ValueError("search requires myfm 0.4.0")
+            command = [sys.executable, "-m", "scripts.profile_models", dataset, method, "--curve", *options]
         charged, completed = balances(history, allowance_us, screen_attempts)
         limit = cpu_limit(charged[method], allowance_us)
         if extra:
@@ -392,18 +394,6 @@ if __name__ == "__main__":
         sys.exit(0)
     if args.index is None:
         parser.error("specify a candidate index")
-    if len(os.sched_getaffinity(0)) != 1:
-        parser.error("pin the allocation to one CPU")
-    command = [
-        sys.executable,
-        "-m",
-        "scripts.profile_models",
-        "ml1m",
-        args.method,
-        "--curve",
-        "--candidate",
-        str(args.index),
-    ]
-    record = attempt(root, args.method, args.index, command)
+    record = attempt(root, args.method, args.index)
     print(json.dumps(record))
     sys.exit(int(record["returncode"] != 0))

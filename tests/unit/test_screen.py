@@ -226,8 +226,10 @@ def test_refinement_reuses_screen_and_charges_both_stages(tmp_path, monkeypatch)
     with pytest.raises(ValueError, match="invalid planned"):
         screen.attempt(tmp_path)
     path.write_text(json.dumps(plan[:3]))
-    monkeypatch.setattr(screen.os, "sched_getaffinity", lambda _: {7})
-    monkeypatch.setattr(screen.subprocess, "check_output", lambda *a, **k: "rev")
+    monkeypatch.setattr(
+        "scripts.profile_models.execution_context", lambda: dict(cpu=7, revision="rev", extension="bin")
+    )
+    monkeypatch.setattr(screen, "version", lambda _: "0.4.0")
     ticks = iter(i * 2_500_000 for i in range(14))
     monkeypatch.setattr(screen, "child_cpu_us", lambda: next(ticks))
     calls = iter([None, *plan])
@@ -274,3 +276,50 @@ def test_refinement_reuses_screen_and_charges_both_stages(tmp_path, monkeypatch)
     (tmp_path / "ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
     with pytest.raises(ValueError, match="allowance|accounting"):
         screen.audit(tmp_path)
+
+
+def test_screen_checks_environment_before_spending_or_advancing(tmp_path, monkeypatch):
+    prior = fake_attempt(tmp_path, "svd", 0)
+    ledger = tmp_path / "ledger.jsonl"
+    before = ledger.read_bytes()
+    context = dict(cpu=7, revision="rev", extension="bin")
+    for changes in (dict(cpu=6), dict(revision="next"), dict(extension="rebuilt")):
+        monkeypatch.setattr("scripts.profile_models.execution_context", lambda c=changes: context | c)
+        with pytest.raises(ValueError, match="environment"):
+            screen.attempt(tmp_path, "cb", 0)
+    monkeypatch.setattr("scripts.profile_models.execution_context", lambda: context)
+    monkeypatch.setattr(screen, "version", lambda _: "other")
+    with pytest.raises(ValueError, match="myfm"):
+        screen.attempt(tmp_path, "bayes", 0)
+    with pytest.raises(ValueError, match="unknown screening candidate"):
+        screen.attempt(tmp_path, "svd", 20)
+    (tmp_path / (prior["stem"] + ".json")).write_text("{}")
+    with pytest.raises(ValueError, match="changed screening result"):
+        screen.attempt(tmp_path, "svd", 1)
+    assert ledger.read_bytes() == before
+    assert not list(tmp_path.glob("001-*"))
+    assert not (tmp_path / "pending.json").exists()
+
+
+def test_screen_accepts_initial_and_matching_restart(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+
+    monkeypatch.setattr(
+        "scripts.profile_models.execution_context", lambda: dict(cpu=7, revision="rev", extension="bin")
+    )
+    audits = tmp_path / "source"
+    ticks = iter(i * 5000 for i in range(4))
+
+    def launch(cmd, stdout, stderr):
+        index = int(cmd[-1])
+        assert cmd[-5:-1] == ["ml1m", "svd", "--curve", "--candidate"]
+        stdout.write((audits / f"{index:03d}-svd-{index}.json").read_bytes())
+        return 0, None
+
+    for index in (0, 1):
+        fake_attempt(audits, "svd", index)
+    monkeypatch.setattr(screen, "child_cpu_us", lambda: next(ticks))
+    monkeypatch.setattr(screen, "_stop_guard", lambda: nullcontext(launch))
+    for index in (0, 1):
+        assert screen.attempt(tmp_path, "svd", index)["candidate"] == index
+    assert screen.audit(tmp_path)["families"]["svd"]["charged_us"] == 10_000
