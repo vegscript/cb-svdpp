@@ -4,7 +4,7 @@ from dataclasses import asdict
 import pytest
 
 from scripts.classic_study import BayesianTrial
-from scripts.select_profiles import select
+from scripts.select_profiles import search_allowance, select
 from tests.unit.test_compare_curves import fixture
 
 
@@ -87,3 +87,65 @@ def test_selection_rejects_mismatched_or_incomplete_panels(change):
             del run["trial"]["init"]
     with pytest.raises(ValueError):
         select(groups, registry)
+
+
+def references():
+    from scripts.profile_models import screening_trials
+
+    groups, registry = panel()
+    reports = []
+    for i, method in enumerate(("svd", "cb", "bayes")):
+        trial = screening_trials(method)[0]
+        run = dict(
+            groups[0][0],
+            dataset="ml32m",
+            method=method,
+            trial=asdict(trial),
+            myfm="0.4.0" if method == "bayes" else None,
+            fit_cpu_s=10,
+            through_validation_cpu_s=10.125 + i,
+            validation_rmse=0.8,
+        )
+        del run["curve"]
+        if method == "bayes":
+            run["samples"] = trial.retained
+        else:
+            run["epoch_s"] = [0.25] * trial.epochs
+        reports.append(run)
+    return reports, {"ml32m": registry["fixture"]}
+
+
+def test_allowance_includes_validation_and_caps_each_family():
+    reports, registry = references()
+    result = search_allowance(reports, registry)
+    assert result == search_allowance(reports[::-1], registry)
+    assert result["per_family_cpu_s"] == 97
+    reports[1]["through_validation_cpu_s"] = 43201
+    capped = search_allowance(reports, registry)
+    assert capped["per_family_cpu_s"] == 345600
+    assert capped["references_sha256"] != result["references_sha256"]
+
+
+def test_allowance_requires_three_complete_matching_reference_measurements():
+    reports, registry = references()
+    for bad in [reports[:2], reports + reports[:1], [reports[1], *reports[1:]]]:
+        with pytest.raises(ValueError):
+            search_allowance(bad, registry)
+    for change in (
+        dict(seed=3),
+        dict(revision="other"),
+        dict(split_seed=4153),
+        dict(train_rows=79),
+        dict(trial={**reports[0]["trial"], "epochs": 1}),
+        dict(epoch_s=[1]),
+        dict(curve=[]),
+        dict(through_validation_cpu_s=9),
+        dict(through_validation_cpu_s=float("inf")),
+        dict(validation_rmse=float("nan")),
+        dict(peak_rss_kib=20_000_000),
+    ):
+        with pytest.raises(ValueError):
+            search_allowance([reports[0] | change, *reports[1:]], registry)
+    reports[-1]["samples"] -= 1
+    with pytest.raises(ValueError):
+        search_allowance(reports, registry)

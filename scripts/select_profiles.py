@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 from dataclasses import asdict
+from math import isfinite
 from pathlib import Path
 
 from scripts.classic_study import BayesianTrial, Trial
@@ -16,12 +17,7 @@ def digest(obj):
     return hashlib.sha256(encoded).hexdigest()
 
 
-def select(groups, registry):
-    if not groups or not all(groups):
-        raise ValueError("empty candidate list or group")
-    groups = [sorted(group, key=lambda run: run["seed"]) for group in groups]
-    runs = {i: group[0] for i, group in enumerate(groups)}
-    base = runs[0]
+def primary_release(base, registry):
     dataset = base["dataset"]
     release = registry[dataset]
     primary = 1103 if dataset in ("ml100k", "ml1m") else 2909
@@ -32,6 +28,64 @@ def select(groups, registry):
         or any([base[k + "_rows"], base[k + "_hash"]] != rows[k] for k in ("train", "validation"))
     ):
         raise ValueError("expected the registered primary split")
+    return release
+
+
+def search_allowance(reports, registry):
+    """Charge through the first validation score of each full reference fit."""
+    controls = json.loads(Path("configs/experiments/classic-confirmation.json").read_text())
+    expected = {key: Trial(**controls[key]) for key in ("svd", "cb")}
+    expected["bayes"] = BayesianTrial()
+    runs = {run["method"]: run for run in reports}
+    if len(reports) != 3 or runs.keys() != expected.keys():
+        raise ValueError("expected one reference per method")
+    base = runs["svd"]
+    if base["dataset"] not in ("ml10m", "ml20m", "ml32m"):
+        raise ValueError("expected a registered large release")
+    release = primary_release(base, registry)
+    times = {}
+    for method, trial in expected.items():
+        run = runs[method]
+        if (
+            any(run[k] != base[k] for k in MATCH + ("train_rows", "validation_rows"))
+            or run["seed"] != 1
+            or run["trial"] != asdict(trial)
+            or run["myfm"] != ("0.4.0" if method == "bayes" else None)
+            or run.get("candidate") is not None
+            or "curve" in run
+        ):
+            raise ValueError(f"unmatched reference for {method}")
+        if method == "bayes":
+            if run["samples"] != trial.retained:
+                raise ValueError("incomplete posterior")
+        elif len(run["epoch_s"]) != trial.epochs or not all(isfinite(t) and t > 0 for t in run["epoch_s"]):
+            raise ValueError("incomplete reference epochs")
+        cpu = run["through_validation_cpu_s"]
+        if not (
+            isfinite(cpu)
+            and 0 < run["fit_cpu_s"] <= cpu
+            and isfinite(run["validation_rmse"])
+            and run["validation_rmse"] >= 0
+            and 0 < run["peak_rss_kib"] * 1024 <= 20_000_000_000
+        ):
+            raise ValueError(f"invalid reference measurement for {method}")
+        times[method] = cpu
+    return dict(
+        context={key: base[key] for key in MATCH},
+        release_sha256=digest(release),
+        references_sha256=digest(runs),
+        reference_cpu_s=times,
+        per_family_cpu_s=min(96 * 3600, 8 * max(times.values())),
+    )
+
+
+def select(groups, registry):
+    if not groups or not all(groups):
+        raise ValueError("empty candidate list or group")
+    groups = [sorted(group, key=lambda run: run["seed"]) for group in groups]
+    runs = {i: group[0] for i, group in enumerate(groups)}
+    base = runs[0]
+    release = primary_release(base, registry)
     summary = compare(runs, 0)
     candidates = {method: [] for method in summary["budgets"]}
     seen = set()
@@ -96,6 +150,12 @@ def from_index(index):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("index", type=Path, help="ordered JSON list of groups of validation filenames")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--allowance", type=Path, nargs=3, help="three full reference profiles")
+    mode.add_argument("index", type=Path, nargs="?", help="ordered JSON list of groups of validation filenames")
     args = parser.parse_args()
-    print(json.dumps(from_index(args.index), indent=2, allow_nan=False))
+    if args.allowance:
+        result = search_allowance([json.loads(p.read_text()) for p in args.allowance], json.loads(REGISTRY.read_text()))
+    else:
+        result = from_index(args.index)
+    print(json.dumps(result, indent=2, allow_nan=False))

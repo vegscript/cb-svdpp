@@ -121,6 +121,23 @@ seconds, capped at 96 CPU hours per family per release. Charge induction,
 validation, restarts and failed trials. If a family cannot complete a fit,
 report infeasibility and revisit the budget before opening test.
 
+For 10M, 20M and 32M use the three JSON outputs of the
+[reference driver](#reference-fit-driver) without `--curve`. Run
+`python -m scripts.select_profiles --allowance svd.json cb.json bayes.json`
+before defining the release's search list. Keep the output and all three
+source reports together. The allowance for each family in CPU seconds is
+min(345600, 8 maxᵢ Tᵢ). Each Tᵢ includes setup, fitting and the first
+validation score. It excludes splitting and the second prediction used
+to check repeatability. The cap binds from 43,200 CPU seconds for the
+slowest reference. Ratios of wall times do not enter this calculation.
+
+The command checks the registered primary split, common revision,
+binary and CPU number, seed, original profiles, epoch or sample counts
+and recorded costs. The report digest is independent of file order.
+Verify host identity, resource isolation and uninterrupted execution
+against the job logs separately. Peak RSS alone cannot establish
+compliance with the aggregate memory limit.
+
 Freeze the exact trial list and order before each search stage. Screen
 ranks 32, 64, 96, 128, 192 and 256 as resources permit. Vary initialization,
 step schedule and separate penalties for SGD. For CB also vary induction,
