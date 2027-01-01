@@ -718,3 +718,31 @@ posterior but still needs a measured workspace check. The original
 rank-32, 64-draw reference is below this arithmetic cutoff. Only a
 full monitored fit can establish its actual peak. Do not add peaks
 from separate one-sweep and synthetic runs.
+
+### Full-length encoding check on 1M
+
+Use the registered 1M training and validation rows on split 1103.
+Compare the same two training designs on seed 1 for the original
+128 rank-32 sweeps, with 64 discarded draws and default priors.
+This is a numerical development check. Do not select a profile,
+score test rows or count either arm toward the workstation search.
+
+First require identical CSR arrays after expanding the two identity
+blocks in column order. At every sweep compare intercept, all biases,
+all factors and the 100,020 raw validation predictions from the same
+validation CSR. Check each arm's raw scores against the native biased
+dot product. Reproduce the earlier stored CSR draw scores for steps
+5 through 8 to 1e−12. After burn-in compare the two running means of
+raw predictions and clipped validation RMSE at every prefix. Retain
+only the last draw in each sampler and check its ordinary prediction
+against the last callback. Require ordered callbacks, finite results,
+and maximum absolute discrepancies ≤ 1e−10 across representations
+or ≤ 1e−12 between scorers on one draw. Report maxima with step
+numbers. Any failure rules out substitution under this criterion.
+
+Keep one reference trace in local memory. At F = 9,746 features the
+128 snapshots of the intercept, biases, factors and raw scores take
+8 × 128 × (1 + 33F + 100,020) bytes. Run serially on one pinned CPU
+under 3 GB without swap. Do not time these instrumented fits as a
+performance comparison. Agreement on this split cannot establish
+convergence or equivalence at higher ranks or on larger releases.
