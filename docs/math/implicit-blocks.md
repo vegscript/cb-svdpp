@@ -653,3 +653,30 @@ support a quality ranking or a change to the default.
 
 Both differences are within the 20% planning threshold. The check
 covers only rank 96, one seed and the original induction settings.
+
+## Extending the grouped 1M trajectories
+
+The CB curve ended at its best observed epoch. Double the horizon to
+36 for **both** rank-96 user-order profiles above. Hold split 1103,
+all other parameters and the shared CB alpha fixed. Require exact
+reproduction of the first 18 seed-1 validation errors and both
+assignment hashes per method before interpreting the extension.
+
+For each method select the minimum on training seed 1 alone, breaking
+ties by cumulative CPU time then step. Flag a minimum at either
+endpoint as unresolved. Read that step unchanged on seeds 3 and 7.
+Count a gain over stopping at 18 as replicated in direction only if
+both signed differences are negative. Report their mean and sample
+standard deviation. Compare both models at each selected step and at
+18 and 36. Report the gap to each repeat's own minimum for diagnosis
+only. Never substitute those minima for the fixed steps.
+
+For the four profiles (each method at 18 and at its selected step),
+pair all six differences on seeds 3 and 7. Resample validation users
+with replacement 30,000 times (seed 619), retaining all their rows
+and sharing the draw across profiles and seeds. Compute rating RMSE
+per seed before averaging over seeds. Use percentile endpoints at
+0.05/12 and 1 − 0.05/12 for the six Bonferroni-adjusted intervals.
+These describe user variation conditional on the fitted models.
+The validation users were reused for selection. This is a stopping
+diagnostic only, outside the formal search and with the test closed.
