@@ -5,7 +5,7 @@ import json
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from time import perf_counter
+from time import perf_counter, process_time
 
 import numpy as np
 
@@ -93,6 +93,7 @@ class CBSVDppRecommender:
         self.rating_max = 0.0
         self.epoch_durations_seconds: list[float] = []
         self.validation_rmse: list[float] = []
+        self.validation_cpu_seconds = 0.0
         self._user_context_cache: np.ndarray | None = None
         self._mixed_item_factors_cache: np.ndarray | None = None
 
@@ -212,6 +213,7 @@ class CBSVDppRecommender:
         ratings = np.ascontiguousarray(data.base_ratings, dtype=parameter_dtype)
         self.epoch_durations_seconds = []
         self.validation_rmse = []
+        self.validation_cpu_seconds = 0.0  # Only work done during this fit, including on resume.
         self._user_context_cache = None
         self._mixed_item_factors_cache = None
 
@@ -248,10 +250,12 @@ class CBSVDppRecommender:
                 _epoch(self, order, user_ids, item_ids, ratings, epoch)
             self.epoch_durations_seconds.append(perf_counter() - epoch_started)
             if validation is not None:
+                validation_start = process_time()
                 self._user_context_cache = None
                 self._mixed_item_factors_cache = None
                 predictions = self._score(validation.user_ids, validation.item_ids, clip=True)
                 self.validation_rmse.append(rmse(validation.ratings, predictions))
+                self.validation_cpu_seconds += process_time() - validation_start
                 if on_validation is not None:
                     on_validation(epoch + 1, self.validation_rmse[-1])
             if checkpoint is not None:

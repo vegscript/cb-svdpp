@@ -141,7 +141,11 @@ def trajectory(train, valid, trial, seed):
     else:
         model = trial.model(train, seed)
         setup = elapsed()
-        model.fit(train, validation=valid, on_validation=record)
+
+        def record_epoch(step, error):
+            record(step, error, validation_cpu_s=model.validation_cpu_seconds)
+
+        model.fit(train, validation=valid, on_validation=record_epoch)
         prediction = model.predict_dataset(valid)
     finished = elapsed()
     if not curve or rmse(valid.ratings, prediction) != curve[-1]["rmse"]:

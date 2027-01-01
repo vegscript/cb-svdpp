@@ -77,6 +77,10 @@ def test_trajectory_reproduces_untimed_fit_and_charges_validation(kind):
     else:
         for field in ("wall_s", "cpu_s", "peak_rss_kib"):
             assert 0 < report["setup"][field] <= curve[0][field]
+        previous, scored = report["setup"]["cpu_s"], 0
+        for row in curve:
+            assert 0 < row["validation_cpu_s"] - scored < row["cpu_s"] - previous
+            previous, scored = row["cpu_s"], row["validation_cpu_s"]
         assert len(report["epoch_s"]) == trial.epochs
         assert 0 < sum(report["epoch_s"]) <= report["wall_s"] - report["setup"]["wall_s"]
         model = trial.model(train, 3)
@@ -86,6 +90,8 @@ def test_trajectory_reproduces_untimed_fit_and_charges_validation(kind):
         with pytest.raises(ValueError, match="requires validation"):
             model.fit(train, on_validation=lambda *args: None)
         assert [row["rmse"] for row in curve] == model.fit(train, validation=valid).validation_rmse
+        assert model.validation_cpu_seconds > 0
+        assert model.fit(train).validation_cpu_seconds == 0
 
 
 def test_screening_order_and_family_controls():
